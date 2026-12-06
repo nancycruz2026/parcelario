@@ -92,9 +92,7 @@ https://nancycruz2026.github.io/parcelario/
 
 Ábrela en Safari y usa **Agregar a inicio**. El sitio cuelga de `/parcelario/` (el nombre del repositorio): el manifiesto, el service worker, los íconos y los archivos de reconocimiento de texto usan esa ruta.
 
-Cada push a `main` corre las pruebas, construye `dist` y lo despliega con GitHub Actions (`.github/workflows/pages.yml`). También puedes lanzar el flujo a mano en la pestaña Actions.
-
-Si la dirección no abre, en el repositorio entra a **Settings → Pages → Build and deployment → Source** y elige **GitHub Actions**. La primera vez el flujo `enablement: true` intenta activarlo solo; si GitHub lo pide, ese ajuste es el que falta.
+El origen de Pages está en **GitHub Actions**. Cada push a `main` corre las pruebas, construye `dist` y lo publica (`.github/workflows/pages.yml`). El mismo flujo se puede lanzar a mano en la pestaña Actions.
 
 ## Desarrollo
 
