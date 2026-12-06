@@ -1,6 +1,5 @@
+import { createWorker, PSM, type Worker as TesseractWorker } from 'tesseract.js';
 import { publicUrl } from '../lib/publicUrl';
-
-type TesseractWorker = import('tesseract.js').Worker;
 
 let workerPromise: Promise<TesseractWorker> | null = null;
 let progressListener: (progress: number) => void = () => {};
@@ -22,12 +21,11 @@ async function getWorker(): Promise<TesseractWorker> {
         if (!simdSupported()) {
           throw new Error('Este teléfono no puede correr el reconocimiento de texto. Captura los datos a mano o sube un PDF con texto.');
         }
-        const { createWorker, PSM } = await import('tesseract.js');
         const worker = await createWorker('spa', 1, {
           workerPath: publicUrl('vendor/tesseract/worker.min.js'),
           corePath: publicUrl('vendor/tesseract/tesseract-core-simd-lstm.wasm.js'),
           langPath: publicUrl('tessdata'),
-          workerBlobURL: false,
+          workerBlobURL: true,
           gzip: false,
           logger: (message) => {
             if (message.status === 'recognizing text') progressListener(message.progress);
@@ -58,18 +56,20 @@ export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (val
   try {
     const worker = await getWorker();
     const prepared = prepareOcrCanvas(canvas);
-    const result = await worker.recognize(prepared);
-    return result.data.text || '';
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+    const block = await worker.recognize(prepared);
+    progressListener(0.55);
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+    const sparse = await worker.recognize(prepared);
+    return `${block.data.text || ''}\n${sparse.data.text || ''}`;
   } finally {
     progressListener = () => {};
   }
 }
 
 function grayscaleOf(source: HTMLCanvasElement): { canvas: HTMLCanvasElement; gray: Uint8ClampedArray; width: number; height: number } {
-  const maxSide = 2600;
-  const long = Math.max(source.width, source.height);
-  const upscale = long < 1400 ? 2 : 1;
-  const scale = Math.min(upscale, maxSide / long);
+  const targetWidth = 2000;
+  const scale = source.width < targetWidth ? Math.min(2, targetWidth / source.width) : Math.min(1, 2400 / source.width);
   const width = Math.max(1, Math.round(source.width * scale));
   const height = Math.max(1, Math.round(source.height * scale));
   const canvas = document.createElement('canvas');
@@ -121,28 +121,33 @@ function otsu(gray: Uint8ClampedArray): number {
   return threshold;
 }
 
-function deskewDegrees(gray: Uint8ClampedArray, width: number, height: number, threshold: number): number {
+function deskewScore(gray: Uint8ClampedArray, width: number, height: number, threshold: number, deg: number): number {
   const step = Math.max(1, Math.floor(width / 360));
-  let best = 0;
-  let bestScore = -1;
+  const rad = (deg * Math.PI) / 180;
+  const sin = Math.sin(rad);
+  const cos = Math.cos(rad);
   const cx = width / 2;
   const cy = height / 2;
-  for (let deg = -6; deg <= 6; deg += 0.5) {
-    const rad = (deg * Math.PI) / 180;
-    const sin = Math.sin(rad);
-    const cos = Math.cos(rad);
-    const rows = new Uint32Array(height);
-    for (let y = 0; y < height; y += step) {
-      const row = y * width;
-      for (let x = 0; x < width; x += step) {
-        if (gray[row + x] > threshold) continue;
-        const yr = (x - cx) * sin + (y - cy) * cos + cy;
-        const yi = Math.round(yr);
-        if (yi >= 0 && yi < height) rows[yi] += 1;
-      }
+  const rows = new Uint32Array(height);
+  for (let y = 0; y < height; y += step) {
+    const row = y * width;
+    for (let x = 0; x < width; x += step) {
+      if (gray[row + x] > threshold) continue;
+      const yr = (x - cx) * sin + (y - cy) * cos + cy;
+      const yi = Math.round(yr);
+      if (yi >= 0 && yi < height) rows[yi] += 1;
     }
-    let score = 0;
-    for (let i = 0; i < height; i += step) score += rows[i] * rows[i];
+  }
+  let score = 0;
+  for (let i = 0; i < height; i += step) score += rows[i] * rows[i];
+  return score;
+}
+
+function deskewDegrees(gray: Uint8ClampedArray, width: number, height: number, threshold: number): number {
+  let best = 0;
+  let bestScore = -1;
+  for (let deg = -6; deg <= 6; deg += 0.5) {
+    const score = deskewScore(gray, width, height, threshold, deg);
     if (score > bestScore) {
       bestScore = score;
       best = deg;
@@ -151,11 +156,14 @@ function deskewDegrees(gray: Uint8ClampedArray, width: number, height: number, t
   return Math.abs(best) < 0.4 ? 0 : best;
 }
 
-/** Grayscale, about 2× when the page is small, deskew, then a black-and-white threshold. */
+/** Grayscale, about 2× on a phone photo, mild contrast. A hard threshold wipes the gray type on these scans. */
 export function prepareOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   const { canvas, gray, width, height } = grayscaleOf(source);
   const threshold = otsu(gray);
+  const straight = deskewScore(gray, width, height, threshold, 0);
   const angle = deskewDegrees(gray, width, height, threshold);
+  const tilted = angle === 0 ? straight : deskewScore(gray, width, height, threshold, angle);
+  const useAngle = tilted > straight * 1.12 ? angle : 0;
   const out = document.createElement('canvas');
   out.width = width;
   out.height = height;
@@ -165,13 +173,19 @@ export function prepareOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   ctx.fillRect(0, 0, width, height);
   ctx.save();
   ctx.translate(width / 2, height / 2);
-  ctx.rotate((-angle * Math.PI) / 180);
+  ctx.rotate((-useAngle * Math.PI) / 180);
   ctx.drawImage(canvas, -width / 2, -height / 2);
   ctx.restore();
   const image = ctx.getImageData(0, 0, width, height);
   const data = image.data;
+  const samples: number[] = [];
+  for (let i = 0; i < data.length; i += 16) samples.push(data[i]);
+  samples.sort((a, b) => a - b);
+  const low = samples[Math.floor(samples.length * 0.05)] ?? 0;
+  const high = samples[Math.floor(samples.length * 0.95)] ?? 255;
+  const span = Math.max(1, high - low);
   for (let i = 0; i < data.length; i += 4) {
-    const value = data[i] < threshold ? 0 : 255;
+    const value = Math.max(0, Math.min(255, ((data[i] - low) / span) * 255));
     data[i] = value;
     data[i + 1] = value;
     data[i + 2] = value;

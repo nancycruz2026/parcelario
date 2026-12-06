@@ -8,7 +8,13 @@ export function parseCoord(raw: string): number | null {
     s = s.slice(1);
   }
   const dots = s.split('.').length - 1;
-  if (dots >= 2 && !s.includes(',')) {
+  const commas = s.split(',').length - 1;
+  if (dots >= 2 && commas >= 1) {
+    const decimalAt = s.lastIndexOf('.');
+    const head = s.slice(0, decimalAt).replace(/[.,]/g, '');
+    const tail = s.slice(decimalAt + 1);
+    if (/^\d{1,4}$/.test(tail) && head.length >= 1) s = `${head}.${tail}`;
+  } else if (dots >= 2 && !s.includes(',')) {
     const parts = s.split('.');
     const last = parts[parts.length - 1] ?? '';
     const groups = parts.slice(1, -1);

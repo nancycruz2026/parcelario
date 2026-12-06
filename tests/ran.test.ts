@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { assessDraft } from '../src/lib/assess';
 import { emptyDraft } from '../src/lib/draft';
-import { parseCertificateText, parseSummary } from '../src/lib/parseDocument';
+import { mergeParsed, parseCertificateText, parseSummary } from '../src/lib/parseDocument';
+import { parseVertexTable } from '../src/lib/vertices';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ocr = readFileSync(join(here, 'fixtures/titulo235.ocr.txt'), 'utf8');
@@ -60,6 +61,56 @@ describe('título RAN 235', () => {
     const assessment = assessDraft(draft);
     expect(assessment.errors.some((error) => /zona|polígono/i.test(error))).toBe(false);
     expect(assessment.errors).toEqual([]);
+  });
+
+  it('entiende el texto que el OCR saca de la foto, con N* y zona 2-02', () => {
+    const read = parseCertificateText(`
+      RESPECTO DE LA PARCELA N* 235, 2-02. P2/2 , DEL
+      CON
+      PARCELA 88 » SUROESTE: 3.670 MTS. CON PARCELA 90
+      A FAVOR DE __ SANCHEZ HERNANDEZ FRANCISCO JAVIER , NACIDO
+      CON DOMICILIO EN CONOCIDO, SAN JOSE EL ALTO, QUERETARO
+      CON UNA SUPERFICIE DE 3-90-52.291 ha.
+      superficie 0
+    `);
+    expect(read.numeroParcela).toBe('235');
+    expect(read.zona).toBe('Z-02');
+    expect(read.poligono).toBe('P2/2');
+    expect(read.titular).toBe('SANCHEZ HERNANDEZ FRANCISCO JAVIER');
+    expect(read.superficie).toBe('3-90-52.291');
+    expect(read.ejido).toBe('SAN JOSE EL ALTO');
+    const glued = parseCertificateText('PARCELA N* 236-2-02.0202\nPARCELA N* 235-2-02-P2/2');
+    expect(glued.numeroParcela).toBe('235');
+    expect(glued.zona).toBe('Z-02');
+    expect(glued.poligono).toBe('P2/2');
+    const row = parseVertexTable('358,753.942 | 2.287,406.151');
+    expect(Number(row[0]?.x)).toBeCloseTo(358753.942, 3);
+    expect(Number(row[0]?.y)).toBeCloseTo(2287406.151, 3);
+  });
+
+  it('no toma la parcela de las colindancias ni una superficie en cero', () => {
+    const noisy = parseCertificateText(`
+      CON PARCELA 88 AL OESTE. CON LA PARCELA 90 AL SUR.
+      superficie 0
+      RESPECTO DE LA PARCELA N° 235, Z-02 P2/2, DEL EJIDO SAN JOSE EL ALTO
+      CON UNA SUPERFICIE DE 3-90-52.291 ha.
+    `);
+    expect(noisy.numeroParcela).toBe('235');
+    expect(noisy.zona).toBe('Z-02');
+    expect(noisy.poligono).toBe('P2/2');
+    expect(noisy.superficie).toBe('3-90-52.291');
+    expect(noisy.ejido).toBe('SAN JOSE EL ALTO');
+  });
+
+  it('junta la carátula y el cuadro en un solo resultado', () => {
+    const cover = parseCertificateText('TITULO DE PROPIEDAD N° 1003471/00002\nPARCELA N° 235, Z-02 P2/2\nA FAVOR DE SANCHEZ HERNANDEZ FRANCISCO JAVIER\nCON UNA SUPERFICIE DE 3-90-52.291');
+    const table = parseCertificateText(ocr.split('CUADRO DE CONSTRUCCION')[1] ?? '');
+    const merged = mergeParsed([cover, table]);
+    expect(merged.numeroParcela).toBe('235');
+    expect(merged.zona).toBe('Z-02');
+    expect(merged.titular).toBe('SANCHEZ HERNANDEZ FRANCISCO JAVIER');
+    expect(merged.superficie).toBe('3-90-52.291');
+    expect(merged.vertices).toHaveLength(10);
   });
 
   it('acepta las variantes de zona y polígono, y las confusiones del OCR', () => {

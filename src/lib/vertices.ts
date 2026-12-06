@@ -73,24 +73,51 @@ function rowToVertex(cells: string[], index: number): ParsedVertex | null {
   return { label, x: formatCoord(x), y: formatCoord(y) };
 }
 
+function remember(out: ParsedVertex[], vertex: ParsedVertex | null) {
+  if (!vertex) return;
+  const previous = out[out.length - 1];
+  if (previous && previous.x === vertex.x && previous.y === vertex.y) return;
+  if (out.some((item) => item.x === vertex.x && item.y === vertex.y)) return;
+  out.push({ ...vertex, label: String(out.length + 1) });
+}
+
+function isEast(n: number): boolean {
+  return n >= 100_000 && n <= 900_000;
+}
+
+function isNorth(n: number): boolean {
+  return n >= 1_400_000 && n <= 3_700_000;
+}
+
 /** Reads a vertex table from pasted text or OCR, in Este/Norte order. A distance column is ignored. */
 export function parseVertexTable(text: string): ParsedVertex[] {
   const out: ParsedVertex[] = [];
-  for (const line of text.replace(/\r/g, '').split('\n')) {
+  const lines = text.replace(/\r/g, '').split('\n');
+  let pendingEast: number | null = null;
+  for (const line of lines) {
     const folded = fold(line);
     const tokens = coordTokens(line);
     const hasBigNumber = tokens.some((n) => n >= 20_000);
     if (!hasBigNumber && /vertice|este|norte|coordenada|cuadro|construc|distancia/.test(folded)) continue;
+    const easts = tokens.filter(isEast);
+    const norths = tokens.filter(isNorth);
+    if (easts.length === 1 && norths.length === 0) {
+      pendingEast = easts[0];
+      continue;
+    }
+    if (norths.length === 1 && easts.length === 0 && pendingEast != null) {
+      remember(out, { label: '', x: formatCoord(pendingEast), y: formatCoord(norths[0]) });
+      pendingEast = null;
+      continue;
+    }
+    pendingEast = null;
     const row = splitRow(line);
     let vertex = row ? rowToVertex(row, out.length + 1) : null;
     if (!vertex) {
       const pair = mexicoPair(tokens);
       if (pair) vertex = { label: String(out.length + 1), x: formatCoord(pair.x), y: formatCoord(pair.y) };
     }
-    if (!vertex) continue;
-    const previous = out[out.length - 1];
-    if (previous && previous.x === vertex.x && previous.y === vertex.y) continue;
-    out.push(vertex);
+    remember(out, vertex);
   }
   return out;
 }

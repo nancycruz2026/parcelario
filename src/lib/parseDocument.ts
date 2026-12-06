@@ -33,6 +33,23 @@ const BREAK_LABELS = [
   'Cuadro de construccion',
 ];
 
+function joinShortLabels(text: string): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    const bare = /^(?:municipio|estado|ejido)\b\s*(?:de)?\s*[:.\-]*\s*$/i.test(line.trim());
+    const next = lines[i + 1]?.trim() ?? '';
+    if (bare && next) {
+      out.push(`${line.trim()} ${next}`);
+      i += 1;
+    } else {
+      out.push(line);
+    }
+  }
+  return out.join('\n');
+}
+
 function insertBreaks(text: string): string {
   let next = text;
   for (const label of BREAK_LABELS) {
@@ -50,10 +67,22 @@ function firstMatch(text: string, patterns: RegExp[]): string | undefined {
   return undefined;
 }
 
+function placeName(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const words = value.split(/\s+/).filter((word) => /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,16}$/.test(word));
+  if (words.length < 2) return undefined;
+  return words.join(' ');
+}
+
 function clean(value: string | undefined, max: number): string | undefined {
   if (!value) return undefined;
   const cut = value.split(/\b(?:municipio|estado|con una|a favor|superficie|nacido|colindan)\b/i)[0] ?? value;
-  const text = cut.replace(/[|]+/g, ' ').replace(/\s+/g, ' ').replace(/[.,;:]+$/, '').trim();
+  const text = cut
+    .replace(/[|]+/g, ' ')
+    .replace(/^[^0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+/, '')
+    .replace(/\s+/g, ' ')
+    .replace(/[.,;:]+$/, '')
+    .trim();
   if (text.length < 2 || text.length > max) return undefined;
   return text;
 }
@@ -93,7 +122,7 @@ function extractZonePolygon(fragment: string): { zona?: string; poligono?: strin
   }
   const compact = text.replace(/pol[ií]gono/gi, ' ').replace(/\bzona\b/gi, ' ');
   const code = compact.match(
-    /([z2]\s*-\s*[0-9oOilI|]{1,3}|[z2][0-9oOilI|]{2,3})\s*([p]?\s*[0-9oOilI|]{1,3}\s*\/\s*[0-9oOilI|]{1,3})/i,
+    /([z2]\s*-\s*[0-9oOilI|]{1,3}|[z2][0-9oOilI|]{2,3})[\s.,\-–]*([p]?\s*[0-9oOilI|]{1,3}\s*\/\s*[0-9oOilI|]{1,3})/i,
   );
   if (!code) return {};
   return {
@@ -102,21 +131,34 @@ function extractZonePolygon(fragment: string): { zona?: string; poligono?: strin
   };
 }
 
+function isColindancia(text: string, index: number): boolean {
+  const before = text.slice(Math.max(0, index - 40), index);
+  return /\bcon\s+(?:la\s+|el\s+|los\s+)?$/i.test(before);
+}
+
 function findParcela(text: string): { numero?: string; zona?: string; poligono?: string } {
-  const re = /parcela\b\s*(?:n(?:[°ºo.]|o\.?|u[uú]m(?:ero)?\.?))?\s*[:.#°-]*\s*(\d{1,6})([^.\n]{0,48})/gi;
-  let fallback: { numero?: string; zona?: string; poligono?: string } | null = null;
+  const re = /parcela\b\s*(?:n[^\s\d]{0,3})?\s*[:.#°*\-]*\s*(\d{1,6})([^\n]{0,48})/gi;
+  let best: { numero?: string; zona?: string; poligono?: string } | null = null;
+  let bestScore = -1;
   for (const match of text.matchAll(re)) {
+    const index = match.index ?? 0;
+    if (isColindancia(text, index)) continue;
     const zone = extractZonePolygon(match[2] ?? '');
-    const hit = { numero: match[1], ...zone };
-    const marked = /n[°ºo]|no\b/i.test(match[0]);
-    if (marked || zone.zona) return hit;
-    fallback ??= hit;
+    const around = text.slice(Math.max(0, index - 36), index);
+    let score = 0;
+    if (zone.zona) score += 4;
+    if (/n[°º]|no\b/i.test(match[0])) score += 2;
+    if (/\b(?:respecto|ampara)\b/i.test(around)) score += 3;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { numero: match[1], ...zone };
+    }
   }
-  return fallback ?? {};
+  return best ?? {};
 }
 
 export function parseCertificateText(raw: string): ParsedDocument {
-  const text = insertBreaks(raw.replace(/\r/g, '').replace(/[‐‑‒–—]/g, '-'));
+  const text = joinShortLabels(insertBreaks(raw.replace(/\r/g, '').replace(/[‐‑‒–—]/g, '-')));
   const found: string[] = [];
   const result: ParsedDocument = { vertices: [], found, missing: [] };
 
@@ -130,7 +172,7 @@ export function parseCertificateText(raw: string): ParsedDocument {
 
   const numero = firstMatch(text, [
     /t[ií]tulo\s+de\s+propiedad\s*(?:n[°ºo.]|no\.?)?\s*[:.]?\s*([0-9][0-9A-Z/\-]{3,})/i,
-    /(?:^|\n)\s*n[°º]\s*([0-9]{4,}\/[0-9]{2,})/im,
+    /n[°º*]\s*_?\s*([0-9]{4,}\/[0-9]{2,})/i,
     /certificado\s+parcelario\s*(?:n[°ºo.]|no\.?)?\s*[:.]?\s*([0-9A-Z][0-9A-Z/\-]{2,})/i,
     /(?:n[uú]mero\s+de\s+(?:certificado|t[ií]tulo)|(?:certificado|t[ií]tulo)\s*(?:n[uú]m(?:ero)?|no\.?|n[°º]))\s*[:.#°-]*\s*([A-Z0-9][A-Z0-9\-/]{2,})/i,
     /(?:^|\n)\s*folio(?:\s+(?:real|agrario))?\s*[:.#-]?\s*([A-Z0-9][A-Z0-9\-/]{2,})/im,
@@ -169,7 +211,7 @@ export function parseCertificateText(raw: string): ParsedDocument {
 
   const titular = clean(
     firstMatch(text, [
-      /a\s+favor\s+de\s+([A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑa-záéíóúüñ\s.'-]{3,}?)(?=\s*(?:,|\(|nacido|el\s+\d|$))/i,
+      /a\s+favor\s+de\s+[_*\-\s]*([A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑa-záéíóúüñ .'’-]{3,})/i,
       /(?:^|\n)\s*(?:nombre\s+del\s+titular|titular|propietario|poseedor)\b\s*[:.#-]?\s*([^\n]+)/i,
       /(?:^|\n)\s*nombre\b\s*[:.-]\s*([^\n]+)/i,
     ]),
@@ -180,13 +222,9 @@ export function parseCertificateText(raw: string): ParsedDocument {
     found.push('nombre del titular');
   }
 
-  const superficie = firstMatch(text, [
-    /superficie\b\s*(?:de\s+)?[:.#-]?\s*(\d+\s*-\s*\d+\s*-\s*\d+(?:[.,]\d+)?)/i,
-    /superficie\b\s*(?:de\s+)?[:.#-]?\s*(\d+\s*(?:ha|has|hectáreas?|hectareas?)\s+\d+\s*(?:a|as|áreas?|areas?)\s+\d+(?:[.,]\d+)?)/i,
-  ]);
+  const superficie = readSuperficie(text);
   if (superficie) {
-    const parsed = parseSuperficie(superficie);
-    result.superficie = parsed ? parsed.canonical : superficie.replace(/\s/g, '');
+    result.superficie = superficie;
     found.push('superficie');
   }
 
@@ -194,8 +232,12 @@ export function parseCertificateText(raw: string): ParsedDocument {
     firstMatch(text, [/(?:^|\n|,)\s*(?:del?\s+)?(?:ejido|n[uú]cleo\s+agrario|comunidad)\b\s*[:.#-]?\s*([^\n,]+)/i]),
     80,
   );
-  if (ejido) {
-    result.ejido = ejido.replace(/^(?:del?\s+)/i, '');
+  const home = text.match(/domicilio\s+en\s+[^,\n]*,\s*([A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑ\s]{4,}?)\s*,/i);
+  const fromHome = home?.[1]?.replace(/\s+/g, ' ').trim();
+  const fromLabel = ejido?.replace(/^(?:del?\s+)/i, '');
+  const chosenEjido = placeName(fromLabel) || placeName(fromHome);
+  if (chosenEjido) {
+    result.ejido = chosenEjido;
     found.push('ejido');
   }
 
@@ -228,6 +270,70 @@ export function parseCertificateText(raw: string): ParsedDocument {
   ];
   result.missing = checks.filter(([ok]) => !ok).map(([, name]) => name);
   return result;
+}
+
+function readSuperficie(text: string): string | undefined {
+  const patterns = [
+    /con\s+una\s+superficie\s+de\s+(\d+\s*-\s*\d+\s*-\s*\d+(?:[.,]\d+)?)/gi,
+    /superficie\b\s*(?:de\s+)?[:.#-]?\s*(\d+\s*-\s*\d+\s*-\s*\d+(?:[.,]\d+)?)/gi,
+    /superficie\b\s*(?:de\s+)?[:.#-]?\s*(\d+\s*(?:ha|has|hectáreas?|hectareas?)\s+\d+\s*(?:a|as|áreas?|areas?)\s+\d+(?:[.,]\d+)?)/gi,
+  ];
+  let chosen: { canonical: string; squareMeters: number } | null = null;
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const parsed = parseSuperficie(match[1] ?? '');
+      if (!parsed || parsed.squareMeters <= 0) continue;
+      if (!chosen || parsed.squareMeters > chosen.squareMeters) chosen = parsed;
+    }
+    if (chosen && pattern.source.startsWith('con')) break;
+  }
+  return chosen?.canonical;
+}
+
+export function mergeParsed(parts: ParsedDocument[]): ParsedDocument {
+  const merged: ParsedDocument = { vertices: [], found: [], missing: [] };
+  for (const part of parts) {
+    if (!merged.docType && part.docType) merged.docType = part.docType;
+    if (!merged.numeroDocumento && part.numeroDocumento) merged.numeroDocumento = part.numeroDocumento;
+    if (!merged.numeroParcela && part.numeroParcela) merged.numeroParcela = part.numeroParcela;
+    if (!merged.zona && part.zona) merged.zona = part.zona;
+    if (!merged.poligono && part.poligono) merged.poligono = part.poligono;
+    if (!merged.titular && part.titular) merged.titular = part.titular;
+    if (!merged.superficie && part.superficie) merged.superficie = part.superficie;
+    if (!merged.ejido && part.ejido) merged.ejido = part.ejido;
+    if (!merged.municipio && part.municipio) merged.municipio = part.municipio;
+    if (!merged.estado && part.estado) merged.estado = part.estado;
+    for (const vertex of part.vertices) {
+      const previous = merged.vertices[merged.vertices.length - 1];
+      if (previous && previous.x === vertex.x && previous.y === vertex.y) continue;
+      merged.vertices.push(vertex);
+    }
+  }
+  if (merged.docType) merged.found.push('tipo de documento');
+  if (merged.numeroDocumento) merged.found.push(merged.docType === 'titulo' ? 'número de título' : 'número de certificado');
+  if (merged.numeroParcela) merged.found.push('número de parcela');
+  if (merged.zona) merged.found.push('zona');
+  if (merged.poligono) merged.found.push('polígono');
+  if (merged.titular) merged.found.push('nombre del titular');
+  if (merged.superficie) merged.found.push('superficie');
+  if (merged.ejido) merged.found.push('ejido');
+  if (merged.municipio) merged.found.push('municipio');
+  if (merged.estado) merged.found.push('estado');
+  if (merged.vertices.length) merged.found.push(`${merged.vertices.length} vértices`);
+  const checks: [boolean, string][] = [
+    [Boolean(merged.numeroDocumento), merged.docType === 'titulo' ? 'número de título' : 'número de certificado'],
+    [Boolean(merged.numeroParcela), 'número de parcela'],
+    [Boolean(merged.zona), 'zona'],
+    [Boolean(merged.poligono), 'polígono'],
+    [Boolean(merged.titular), 'nombre del titular'],
+    [Boolean(merged.superficie), 'superficie'],
+    [Boolean(merged.ejido), 'ejido'],
+    [Boolean(merged.municipio), 'municipio'],
+    [Boolean(merged.estado), 'estado'],
+    [merged.vertices.length >= 3, 'tabla de vértices'],
+  ];
+  merged.missing = checks.filter(([ok]) => !ok).map(([, name]) => name);
+  return merged;
 }
 
 export function parseSummary(parsed: ParsedDocument): string {

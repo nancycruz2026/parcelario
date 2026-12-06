@@ -8,11 +8,28 @@ import 'leaflet/dist/leaflet.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { publishUpdate } from './lib/updates';
 import './styles.css';
 
 if (import.meta.env.PROD) {
   void import('virtual:pwa-register').then(({ registerSW }) => {
-    registerSW({ immediate: true });
+    const update = registerSW({
+      onNeedRefresh() {
+        publishUpdate(() => {
+          void update(true);
+        });
+      },
+      onRegisteredSW(_url, registration) {
+        if (!registration) return;
+        const look = () => {
+          void registration.update();
+        };
+        look();
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') look();
+        });
+      },
+    });
   });
 }
 

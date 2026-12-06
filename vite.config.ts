@@ -72,7 +72,7 @@ export default defineConfig({
       injectManifest: {
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,svg,png,ico,wasm,mjs,woff,woff2}'],
-        globIgnores: ['**/tessdata/**', '**/vendor/tesseract/**'],
+        globIgnores: ['**/tessdata/**', '**/vendor/tesseract/**', 'sw.js', '**/sw.js'],
       },
     }),
   ],

@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DatosForm } from './components/DatosForm';
-import { FotoMode } from './components/FotoMode';
+import { FotoMode, type PhotoShot } from './components/FotoMode';
 import { Historial } from './components/Historial';
 import { PdfMode } from './components/PdfMode';
 import { Proyectos } from './components/Proyectos';
 import { assessDraft } from './lib/assess';
 import { applyParsed, emptyDraft, loadDraft, saveDraft } from './lib/draft';
 import { deleteParcel, drainInbox, isPdfFile, listParcels, saveParcel } from './lib/idb';
+import { newId } from './lib/ids';
 import { buildKmz } from './lib/kml';
-import { parseCertificateText, parseSummary } from './lib/parseDocument';
+import { friendlyError } from './lib/errors';
+import { fileToCanvas, recognizeCanvas } from './ocr/ocr';
+import { mergeParsed, parseCertificateText, parseSummary } from './lib/parseDocument';
+import { subscribeUpdate } from './lib/updates';
 import { downloadFiles, kmzFile, shareFiles, shareOrDownload } from './lib/shareFiles';
 import type { Draft, PageReport } from './types';
 
@@ -23,7 +27,8 @@ export function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [pages, setPages] = useState<PageReport[] | null>(null);
   const [pdfName, setPdfName] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [shots, setShots] = useState<Array<PhotoShot & { file: File; text?: string }>>([]);
+  const [updateRefresh, setUpdateRefresh] = useState<(() => void) | null>(null);
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   const [exporting, setExporting] = useState(false);
   const [gaps, setGaps] = useState<string[]>([]);
@@ -40,6 +45,8 @@ export function App() {
   useEffect(() => {
     void refresh();
   }, []);
+
+  useEffect(() => subscribeUpdate((refresh) => setUpdateRefresh(() => refresh)), []);
 
   useEffect(() => {
     const on = () => setOnline(true);
@@ -67,7 +74,7 @@ export function App() {
         await runPdf(file);
       } else {
         setTab('foto');
-        await runImage(file);
+        addShots([file]);
       }
     })();
     // Solo al abrir un archivo compartido hacia la app.
@@ -108,36 +115,78 @@ export function App() {
       const extra = read.truncated ? ` Solo leí las primeras 8 de ${read.pageCount} páginas.` : '';
       setNote(`${parseSummary(parsed)}${extra}`);
     } catch (error) {
-      setNote(error instanceof Error ? error.message : 'No pude leer ese PDF.');
+      setNote(friendlyError(error, 'No pude leer ese PDF.'));
     } finally {
       setBusy(null);
     }
   }
 
-  async function runImage(file: File) {
-    setPreviewUrl((previous) => {
-      if (previous) URL.revokeObjectURL(previous);
-      return URL.createObjectURL(file);
-    });
+  function applyPhotos(list: Array<PhotoShot & { file: File; text?: string }>) {
+    const parsed = mergeParsed(
+      list.filter((shot) => shot.text !== undefined).map((shot) => parseCertificateText(shot.text ?? '')),
+    );
+    setDraft(applyParsed(draftRef.current, parsed));
+    setKmzReady(null);
+    setGaps(parsed.missing);
+    setNote(list.some((shot) => !shot.text) ? null : parseSummary(parsed));
+  }
+
+  async function readNewShots(list: Array<PhotoShot & { file: File; text?: string }>) {
+    setBusy('Preparando las fotos…');
     setNote(null);
-    setBusy('Preparando la foto…');
     try {
-      const { fileToCanvas, recognizeCanvas } = await import('./ocr/ocr');
-      const canvas = await fileToCanvas(file);
-      setBusy('Leyendo el documento en español… La primera vez puede tardar.');
-      const text = await recognizeCanvas(canvas, (progress) => {
-        setBusy(`Leyendo la foto ${Math.round(progress * 100)} %`);
-      });
-      const parsed = parseCertificateText(text);
-      setDraft(applyParsed(draftRef.current, parsed));
-      setKmzReady(null);
-      setGaps(parsed.missing);
-      setNote(parseSummary(parsed));
+      const next = [...list];
+      const pending = next.filter((shot) => shot.text === undefined);
+      for (let index = 0; index < pending.length; index += 1) {
+        const shot = pending[index];
+        const place = next.findIndex((item) => item.id === shot.id) + 1;
+        setBusy(`Foto ${place} de ${next.length}: preparando…`);
+        const canvas = await fileToCanvas(shot.file);
+        const text = await recognizeCanvas(canvas, (progress) => {
+          setBusy(`Foto ${place} de ${next.length}: leyendo ${Math.round(progress * 100)} %`);
+        });
+        shot.text = text;
+        setShots([...next]);
+      }
+      setShots(next);
+      applyPhotos(next);
     } catch (error) {
-      setNote(error instanceof Error ? error.message : 'No pude leer esa foto.');
+      setNote(friendlyError(error, 'No pude leer esas fotos.'));
     } finally {
       setBusy(null);
     }
+  }
+
+  function addShots(files: File[]) {
+    const added = files.map((file) => ({
+      id: newId(),
+      file,
+      url: URL.createObjectURL(file),
+      name: file.name || 'Foto',
+    }));
+    const next = [...shots, ...added];
+    setShots(next);
+    void readNewShots(next);
+  }
+
+  function removeShot(id: string) {
+    const shot = shots.find((item) => item.id === id);
+    if (shot) URL.revokeObjectURL(shot.url);
+    const next = shots.filter((item) => item.id !== id);
+    setShots(next);
+    if (next.length && next.every((item) => item.text !== undefined)) applyPhotos(next);
+    if (!next.length) setNote(null);
+  }
+
+  function moveShot(id: string, direction: -1 | 1) {
+    const index = shots.findIndex((item) => item.id === id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= shots.length) return;
+    const next = [...shots];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item);
+    setShots(next);
+    if (next.every((shot) => shot.text !== undefined)) applyPhotos(next);
   }
 
   async function fileFromDraft(source: Draft): Promise<File> {
@@ -244,6 +293,11 @@ export function App() {
 
   return (
     <div className={tab === 'datos' || tab === 'proyectos' ? 'app with-dock' : 'app'}>
+      {updateRefresh && (
+        <button type="button" className="update-banner" onClick={updateRefresh}>
+          Hay una versión nueva, toca para actualizar
+        </button>
+      )}
       <header className="top">
         <p className="eyebrow">Google Earth · parcelas</p>
         <h1>Parcelario</h1>
@@ -303,8 +357,10 @@ export function App() {
           <FotoMode
             busy={busy}
             note={note}
-            previewUrl={previewUrl}
-            onFile={(file) => void runImage(file)}
+            shots={shots}
+            onAdd={addShots}
+            onRemove={removeShot}
+            onMove={moveShot}
             onReview={() => setTab('datos')}
           />
         )}
