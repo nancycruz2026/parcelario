@@ -16,6 +16,28 @@ function downloadFile(file: File): void {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+export async function shareFiles(files: File[]): Promise<'shared' | 'cancelled' | 'unavailable'> {
+  const canShareFiles =
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files });
+  if (!canShareFiles) return 'unavailable';
+  try {
+    await navigator.share({
+      files,
+      title: files.length === 1 ? files[0].name : 'Parcelas KMZ',
+    });
+    return 'shared';
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return 'cancelled';
+    return 'unavailable';
+  }
+}
+
+export function downloadFiles(files: File[]): void {
+  for (const file of files) downloadFile(file);
+}
+
 export async function shareOrDownload(files: File[]): Promise<'shared' | 'downloaded' | 'cancelled'> {
   const canShareFiles =
     typeof navigator.share === 'function' &&

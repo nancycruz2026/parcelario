@@ -4,21 +4,58 @@ import { ColorPicker } from './ColorPicker';
 import { MapPreview } from './MapPreview';
 import { VertexTable } from './VertexTable';
 
+const GAP_FIELD: Record<string, keyof Draft> = {
+  'número de título': 'numeroDocumento',
+  'número de certificado': 'numeroDocumento',
+  'número de parcela': 'numeroParcela',
+  zona: 'zona',
+  polígono: 'poligono',
+  'nombre del titular': 'titular',
+  superficie: 'superficie',
+  ejido: 'ejido',
+  municipio: 'municipio',
+  estado: 'estado',
+};
+
 type Props = {
   draft: Draft;
   assessment: Assessment;
   online: boolean;
   exporting: boolean;
   note: string | null;
+  gaps: string[];
+  kmzName: string | null;
   onChange: (draft: Draft) => void;
   onNotice: (message: string) => void;
   onClear: () => void;
-  onExport: () => void;
+  onGenerate: () => void;
+  onShare: () => void;
+  onDownload: () => void;
 };
 
-export function DatosForm({ draft, assessment, online, exporting, note, onChange, onNotice, onClear, onExport }: Props) {
+export function DatosForm({
+  draft,
+  assessment,
+  online,
+  exporting,
+  note,
+  gaps,
+  kmzName,
+  onChange,
+  onNotice,
+  onClear,
+  onGenerate,
+  onShare,
+  onDownload,
+}: Props) {
   function patch(partial: Partial<Draft>) {
     onChange({ ...draft, ...partial, updatedAt: Date.now() });
+  }
+
+  function fieldClass(key: keyof Draft): string {
+    const empty = typeof draft[key] === 'string' && !(draft[key] as string).trim();
+    const missing = gaps.some((gap) => GAP_FIELD[gap] === key);
+    return empty && missing ? 'field missing' : 'field';
   }
 
   const docLabel = draft.docType === 'titulo' ? 'Número de título' : 'Número de certificado';
@@ -28,7 +65,7 @@ export function DatosForm({ draft, assessment, online, exporting, note, onChange
       className="datos"
       onSubmit={(event) => {
         event.preventDefault();
-        onExport();
+        onGenerate();
       }}
     >
       {note && <p className="note">{note}</p>}
@@ -57,29 +94,29 @@ export function DatosForm({ draft, assessment, online, exporting, note, onChange
             </label>
           </div>
         </fieldset>
-        <label className="field">
+        <label className={fieldClass('numeroDocumento')}>
           <span>{docLabel}</span>
           <input value={draft.numeroDocumento} autoComplete="off" onChange={(event) => patch({ numeroDocumento: event.target.value })} />
         </label>
-        <label className="field">
+        <label className={fieldClass('numeroParcela')}>
           <span>Número de parcela</span>
           <input value={draft.numeroParcela} inputMode="text" autoComplete="off" placeholder="317" onChange={(event) => patch({ numeroParcela: event.target.value })} />
         </label>
         <div className="split">
-          <label className="field">
+          <label className={fieldClass('zona')}>
             <span>Zona</span>
             <input value={draft.zona} autoComplete="off" placeholder="Z-07" onChange={(event) => patch({ zona: event.target.value })} />
           </label>
-          <label className="field">
+          <label className={fieldClass('poligono')}>
             <span>Polígono</span>
             <input value={draft.poligono} autoComplete="off" placeholder="P2/2" onChange={(event) => patch({ poligono: event.target.value })} />
           </label>
         </div>
-        <label className="field">
+        <label className={fieldClass('titular')}>
           <span>Nombre del titular</span>
           <input value={draft.titular} autoComplete="name" onChange={(event) => patch({ titular: event.target.value })} />
         </label>
-        <label className="field">
+        <label className={fieldClass('superficie')}>
           <span>Superficie (h-aa-cc.ccc)</span>
           <input
             value={draft.superficie}
@@ -94,16 +131,16 @@ export function DatosForm({ draft, assessment, online, exporting, note, onChange
               : 'Ejemplo: 10-20-32.230 son 10.203223 ha'}
           </small>
         </label>
-        <label className="field">
+        <label className={fieldClass('ejido')}>
           <span>Ejido</span>
           <input value={draft.ejido} autoComplete="off" onChange={(event) => patch({ ejido: event.target.value })} />
         </label>
         <div className="split">
-          <label className="field">
+          <label className={fieldClass('municipio')}>
             <span>Municipio</span>
             <input value={draft.municipio} autoComplete="off" onChange={(event) => patch({ municipio: event.target.value })} />
           </label>
-          <label className="field">
+          <label className={fieldClass('estado')}>
             <span>Estado</span>
             <input value={draft.estado} autoComplete="off" onChange={(event) => patch({ estado: event.target.value })} />
           </label>
@@ -115,6 +152,9 @@ export function DatosForm({ draft, assessment, online, exporting, note, onChange
           <h2>Vértices</h2>
         </header>
         <p className="lede">Pega la tabla del certificado o escríbela. El orden es vértice, X (este) y Y (norte).</p>
+        {gaps.includes('tabla de vértices') && (
+          <p className="note">No leí la tabla de vértices. Pégala o escríbela; lo demás del formulario sigue editable.</p>
+        )}
         <VertexTable vertices={draft.vertices} onChange={(vertices) => patch({ vertices })} onNotice={onNotice} />
       </section>
 
@@ -205,17 +245,25 @@ export function DatosForm({ draft, assessment, online, exporting, note, onChange
         online={online}
       />
 
-      <div className="dock">
-        <button
-          type="button"
-          className="btn secondary"
-          onClick={() => document.getElementById('vista-previa')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-        >
-          Ver mapa
-        </button>
-        <button type="submit" className="btn" disabled={exporting}>
-          {exporting ? 'Preparando…' : 'Compartir KMZ'}
-        </button>
+      <div className={kmzName ? 'dock ready' : 'dock'}>
+        {kmzName ? (
+          <>
+            <p className="ready-file">{kmzName}</p>
+            <button type="button" className="btn" onClick={onShare}>
+              Compartir
+            </button>
+            <button type="button" className="btn secondary" data-action="download" onClick={onDownload}>
+              Descargar
+            </button>
+            <button type="submit" className="text-btn regen">
+              Generar otra vez
+            </button>
+          </>
+        ) : (
+          <button type="submit" className="btn generate" disabled={exporting}>
+            {exporting ? 'Generando…' : 'Generar KMZ'}
+          </button>
+        )}
       </div>
     </form>
   );

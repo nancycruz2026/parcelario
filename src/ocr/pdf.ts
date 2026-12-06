@@ -55,7 +55,12 @@ async function renderPage(page: PDFPageProxy): Promise<HTMLCanvasElement> {
   return canvas;
 }
 
-export async function readPdf(file: Blob, onProgress?: (message: string) => void): Promise<PdfRead> {
+export type PdfProgress = {
+  message: string;
+  pages: PageReport[];
+};
+
+export async function readPdf(file: Blob, onProgress?: (update: PdfProgress) => void): Promise<PdfRead> {
   const pdfjs = await loadPdfjs();
   const data = new Uint8Array(await file.arrayBuffer());
   let doc;
@@ -77,8 +82,9 @@ export async function readPdf(file: Blob, onProgress?: (message: string) => void
   const total = Math.min(doc.numPages, MAX_PAGES);
   const pages: PageReport[] = [];
   const chunks: string[] = [];
+  const report = (message: string) => onProgress?.({ message, pages: [...pages] });
   for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
-    onProgress?.(`Página ${pageNumber} de ${total}…`);
+    report(`Página ${pageNumber} de ${total}…`);
     const page = await doc.getPage(pageNumber);
     const content = await page.getTextContent();
     const text = layoutTextItems(piecesFromItems(content.items));
@@ -86,16 +92,18 @@ export async function readPdf(file: Blob, onProgress?: (message: string) => void
     if (letters.length >= 20) {
       pages.push({ page: pageNumber, kind: 'texto', chars: letters.length });
       chunks.push(text);
+      report(`Página ${pageNumber} de ${total}: texto del PDF`);
       continue;
     }
-    onProgress?.(`Página ${pageNumber} de ${total}: no tiene texto, la leo como imagen…`);
+    report(`Página ${pageNumber} de ${total}: preparando la imagen…`);
     const canvas = await renderPage(page);
     const { recognizeCanvas } = await import('./ocr');
     const ocrText = await recognizeCanvas(canvas, (progress) => {
-      onProgress?.(`Página ${pageNumber} de ${total}: leyendo imagen ${Math.round(progress * 100)} %`);
+      report(`Página ${pageNumber} de ${total}: leyendo ${Math.round(progress * 100)} %`);
     });
     pages.push({ page: pageNumber, kind: 'ocr', chars: ocrText.replace(/\s/g, '').length });
     chunks.push(ocrText);
+    report(`Página ${pageNumber} de ${total}: lista`);
   }
 
   return {

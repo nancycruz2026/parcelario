@@ -9,7 +9,7 @@ import { applyParsed, emptyDraft, loadDraft, saveDraft } from './lib/draft';
 import { deleteParcel, drainInbox, isPdfFile, listParcels, saveParcel } from './lib/idb';
 import { buildKmz } from './lib/kml';
 import { parseCertificateText, parseSummary } from './lib/parseDocument';
-import { kmzFile, shareOrDownload } from './lib/shareFiles';
+import { downloadFiles, kmzFile, shareFiles, shareOrDownload } from './lib/shareFiles';
 import type { Draft, PageReport } from './types';
 
 type Tab = 'datos' | 'foto' | 'pdf' | 'historial' | 'proyectos';
@@ -26,6 +26,8 @@ export function App() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   const [exporting, setExporting] = useState(false);
+  const [gaps, setGaps] = useState<string[]>([]);
+  const [kmzReady, setKmzReady] = useState<File | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
@@ -53,7 +55,7 @@ export function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('compartido') !== '1') return;
-    window.history.replaceState({}, '', '/');
+    window.history.replaceState({}, '', import.meta.env.BASE_URL);
     void (async () => {
       const inbox = await drainInbox();
       if (!inbox.length) return;
@@ -94,9 +96,14 @@ export function App() {
     setBusy('Abriendo el PDF…');
     try {
       const { readPdf } = await import('./ocr/pdf');
-      const read = await readPdf(file, setBusy);
+      const read = await readPdf(file, (update) => {
+        setBusy(update.message);
+        setPages(update.pages);
+      });
       const parsed = parseCertificateText(read.text);
       setDraft(applyParsed(draftRef.current, parsed));
+      setKmzReady(null);
+      setGaps(parsed.missing);
       setPages(read.pages);
       const extra = read.truncated ? ` Solo leí las primeras 8 de ${read.pageCount} páginas.` : '';
       setNote(`${parseSummary(parsed)}${extra}`);
@@ -123,6 +130,8 @@ export function App() {
       });
       const parsed = parseCertificateText(text);
       setDraft(applyParsed(draftRef.current, parsed));
+      setKmzReady(null);
+      setGaps(parsed.missing);
       setNote(parseSummary(parsed));
     } catch (error) {
       setNote(error instanceof Error ? error.message : 'No pude leer esa foto.');
@@ -157,6 +166,44 @@ export function App() {
     await saveParcel(stored);
     if (source.id === draftRef.current.id) setDraft(stored);
     return kmzFile(built.filename, built.bytes);
+  }
+
+  function changeDraft(next: Draft) {
+    setDraft(next);
+    setKmzReady(null);
+  }
+
+  async function generateCurrent() {
+    setExporting(true);
+    try {
+      const file = await fileFromDraft(draftRef.current);
+      setKmzReady(file);
+      await refresh();
+      setNote(`Listo: ${file.name}. Compártelo o descárgalo. Si cambias un dato, genera el KMZ otra vez.`);
+    } catch (error) {
+      setKmzReady(null);
+      showToast(error instanceof Error ? error.message : 'No pude generar el KMZ.');
+      document.getElementById('vista-previa')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function shareReady() {
+    if (!kmzReady) return;
+    const result = await shareFiles([kmzReady]);
+    if (result === 'cancelled') return;
+    if (result === 'unavailable') {
+      showToast('Este navegador no abre la hoja de compartir. Usa Descargar.');
+      return;
+    }
+    showToast(`Listo para enviar ${kmzReady.name}.`);
+  }
+
+  function downloadReady() {
+    if (!kmzReady) return;
+    downloadFiles([kmzReady]);
+    showToast(`Descargué ${kmzReady.name}. Si no se abrió, búscalo en Archivos.`);
   }
 
   async function exportDrafts(sources: Draft[]) {
@@ -235,15 +282,21 @@ export function App() {
             online={online}
             exporting={exporting}
             note={note}
-            onChange={setDraft}
+            gaps={gaps}
+            kmzName={kmzReady?.name ?? null}
+            onChange={changeDraft}
             onNotice={showToast}
             onClear={() => {
               setDraft(emptyDraft());
               setNote(null);
+              setGaps([]);
               setPages(null);
               setPdfName(null);
+              setKmzReady(null);
             }}
-            onExport={() => void exportDrafts([draft])}
+            onGenerate={() => void generateCurrent()}
+            onShare={() => void shareReady()}
+            onDownload={downloadReady}
           />
         )}
         {tab === 'foto' && (
@@ -272,7 +325,9 @@ export function App() {
             busy={exporting}
             onOpen={(item) => {
               setDraft(item);
-              setNote('Abrí esta parcela del historial. Corrígela si hace falta y vuelve a compartirla.');
+              setGaps([]);
+              setKmzReady(null);
+              setNote('Abrí esta parcela del historial. Corrígela si hace falta y genera el KMZ otra vez.');
               setTab('datos');
             }}
             onDelete={(id) => {

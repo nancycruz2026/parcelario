@@ -22,8 +22,8 @@ async function getWorker(): Promise<TesseractWorker> {
         if (!simdSupported()) {
           throw new Error('Este teléfono no puede correr el reconocimiento de texto. Captura los datos a mano o sube un PDF con texto.');
         }
-        const { createWorker } = await import('tesseract.js');
-        return await createWorker('spa', 1, {
+        const { createWorker, PSM } = await import('tesseract.js');
+        const worker = await createWorker('spa', 1, {
           workerPath: publicUrl('vendor/tesseract/worker.min.js'),
           corePath: publicUrl('vendor/tesseract/tesseract-core-simd-lstm.wasm.js'),
           langPath: publicUrl('tessdata'),
@@ -33,6 +33,13 @@ async function getWorker(): Promise<TesseractWorker> {
             if (message.status === 'recognizing text') progressListener(message.progress);
           },
         });
+        // One block keeps a table row (distance, east, north) on the same line.
+        await worker.setParameters({
+          tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+          preserve_interword_spaces: '1',
+          user_defined_dpi: '300',
+        });
+        return worker;
       } catch (error) {
         workerPromise = null;
         console.error(error);
@@ -50,11 +57,127 @@ export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (val
   progressListener = progress ?? (() => {});
   try {
     const worker = await getWorker();
-    const result = await worker.recognize(canvas);
+    const prepared = prepareOcrCanvas(canvas);
+    const result = await worker.recognize(prepared);
     return result.data.text || '';
   } finally {
     progressListener = () => {};
   }
+}
+
+function grayscaleOf(source: HTMLCanvasElement): { canvas: HTMLCanvasElement; gray: Uint8ClampedArray; width: number; height: number } {
+  const maxSide = 2600;
+  const long = Math.max(source.width, source.height);
+  const upscale = long < 1400 ? 2 : 1;
+  const scale = Math.min(upscale, maxSide / long);
+  const width = Math.max(1, Math.round(source.width * scale));
+  const height = Math.max(1, Math.round(source.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('No pude preparar la imagen.');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(source, 0, 0, width, height);
+  const image = ctx.getImageData(0, 0, width, height);
+  const gray = new Uint8ClampedArray(width * height);
+  const data = image.data;
+  for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+    const value = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    gray[p] = value;
+    data[i] = value;
+    data[i + 1] = value;
+    data[i + 2] = value;
+  }
+  ctx.putImageData(image, 0, 0);
+  return { canvas, gray, width, height };
+}
+
+function otsu(gray: Uint8ClampedArray): number {
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < gray.length; i += 1) hist[gray[i]] += 1;
+  const total = gray.length;
+  let sum = 0;
+  for (let i = 0; i < 256; i += 1) sum += i * hist[i];
+  let sumB = 0;
+  let weightB = 0;
+  let best = 0;
+  let threshold = 140;
+  for (let i = 0; i < 256; i += 1) {
+    weightB += hist[i];
+    if (!weightB) continue;
+    const weightF = total - weightB;
+    if (!weightF) break;
+    sumB += i * hist[i];
+    const meanB = sumB / weightB;
+    const meanF = (sum - sumB) / weightF;
+    const between = weightB * weightF * (meanB - meanF) * (meanB - meanF);
+    if (between > best) {
+      best = between;
+      threshold = i;
+    }
+  }
+  return threshold;
+}
+
+function deskewDegrees(gray: Uint8ClampedArray, width: number, height: number, threshold: number): number {
+  const step = Math.max(1, Math.floor(width / 360));
+  let best = 0;
+  let bestScore = -1;
+  const cx = width / 2;
+  const cy = height / 2;
+  for (let deg = -6; deg <= 6; deg += 0.5) {
+    const rad = (deg * Math.PI) / 180;
+    const sin = Math.sin(rad);
+    const cos = Math.cos(rad);
+    const rows = new Uint32Array(height);
+    for (let y = 0; y < height; y += step) {
+      const row = y * width;
+      for (let x = 0; x < width; x += step) {
+        if (gray[row + x] > threshold) continue;
+        const yr = (x - cx) * sin + (y - cy) * cos + cy;
+        const yi = Math.round(yr);
+        if (yi >= 0 && yi < height) rows[yi] += 1;
+      }
+    }
+    let score = 0;
+    for (let i = 0; i < height; i += step) score += rows[i] * rows[i];
+    if (score > bestScore) {
+      bestScore = score;
+      best = deg;
+    }
+  }
+  return Math.abs(best) < 0.4 ? 0 : best;
+}
+
+/** Grayscale, about 2× when the page is small, deskew, then a black-and-white threshold. */
+export function prepareOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
+  const { canvas, gray, width, height } = grayscaleOf(source);
+  const threshold = otsu(gray);
+  const angle = deskewDegrees(gray, width, height, threshold);
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return canvas;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.save();
+  ctx.translate(width / 2, height / 2);
+  ctx.rotate((-angle * Math.PI) / 180);
+  ctx.drawImage(canvas, -width / 2, -height / 2);
+  ctx.restore();
+  const image = ctx.getImageData(0, 0, width, height);
+  const data = image.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const value = data[i] < threshold ? 0 : 255;
+    data[i] = value;
+    data[i + 1] = value;
+    data[i + 2] = value;
+  }
+  ctx.putImageData(image, 0, 0);
+  return out;
 }
 
 export async function fileToCanvas(file: Blob, maxSide = 2200): Promise<HTMLCanvasElement> {
@@ -70,18 +193,9 @@ export async function fileToCanvas(file: Blob, maxSide = 2200): Promise<HTMLCanv
   canvas.height = Math.max(1, Math.round(bitmap.height * scale));
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('No pude preparar la imagen.');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const data = image.data;
-  const contrast = 1.2;
-  for (let i = 0; i < data.length; i += 4) {
-    const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    const value = Math.max(0, Math.min(255, (gray - 128) * contrast + 128));
-    data[i] = value;
-    data[i + 1] = value;
-    data[i + 2] = value;
-  }
-  ctx.putImageData(image, 0, 0);
   return canvas;
 }

@@ -135,8 +135,10 @@ await page.evaluate(() => {
     return orig.apply(this, arguments);
   };
 });
-await page.click('.dock .btn[type="submit"]');
-await page.waitForFunction(() => document.body.innerText.includes('Parcela No. 317.kmz') || window.__downloadName, { timeout: 8000 });
+await page.click('.dock button[type="submit"]');
+await page.waitForSelector('[data-action="download"]', { timeout: 8000 });
+await page.click('[data-action="download"]');
+await page.waitForFunction(() => window.__downloadName, { timeout: 8000 });
 const downloadName = await page.evaluate(() => window.__downloadName || document.body.innerText);
 const kmzBytes = await page.evaluate(async () => {
   const response = await fetch(window.__downloadHref);
