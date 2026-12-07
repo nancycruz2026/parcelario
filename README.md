@@ -1,4 +1,4 @@
-# Parcelario
+# Nan 1
 
 Genera un KMZ de una parcela ejidal o de un título de propiedad para abrirlo en Google Earth. La app es tuya: corre en el iPhone, no pide cuenta, no usa un servidor y no manda tus datos a ningún lado.
 
@@ -13,7 +13,7 @@ Tiene que abrirse por **HTTPS** en **Safari**. Un enlace dentro de WhatsApp o de
 1. Abre la dirección de la app en Safari.
 2. Toca el botón **Compartir** (el cuadrado con la flecha hacia arriba).
 3. Baja y elige **Agregar a inicio**.
-4. Confirma. El ícono queda junto a tus apps, con el nombre **Parcelario**.
+4. Confirma. El ícono queda junto a tus apps, con el nombre **Nan 1**.
 
 La primera vez necesita internet para guardarse en el teléfono. Después puedes capturar parcelas y generar el KMZ sin conexión. El satélite del mapa sí pide red; sin red ves solo el contorno, y el archivo se genera igual.
 
@@ -53,7 +53,7 @@ Si el PDF trae texto, lo lee directo, aunque la tabla de vértices esté en la p
 
 ![PDF](capturas/screenshot_pdf_iphone.png)
 
-Para un PDF que te llegó por WhatsApp: en el chat toca el archivo, elige **Guardar en Archivos** y, ya en Parcelario, súbelo. El iPhone, hoy, no deja soltar un archivo directo sobre esta app desde la hoja de compartir (Safari no implementa ese recibo). En Chrome de Android, ya instalada, sí aparece como destino al compartir un PDF o una foto.
+Para un PDF que te llegó por WhatsApp: en el chat toca el archivo, elige **Guardar en Archivos** y, ya en Nan 1, súbelo. El iPhone, hoy, no deja soltar un archivo directo sobre esta app desde la hoja de compartir (Safari no implementa ese recibo). En Chrome de Android, ya instalada, sí aparece como destino al compartir un PDF o una foto.
 
 ## El mapa
 

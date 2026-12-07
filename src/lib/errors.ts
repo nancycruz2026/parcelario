@@ -5,7 +5,7 @@ export function friendlyError(error: unknown, fallback: string): string {
       message,
     )
   ) {
-    return 'No pude cargar el reconocimiento de texto. Si aparece un aviso de versión nueva, tócalo para actualizar. Si no, cierra Parcelario por completo y ábrelo de nuevo con internet.';
+    return 'No pude cargar el reconocimiento de texto. Si aparece un aviso de versión nueva, tócalo para actualizar. Si no, cierra Nan 1 por completo y ábrelo de nuevo con internet.';
   }
   if (/failed to fetch|networkerror|load failed|worker|wasm|tesseract/i.test(message)) {
     return 'No pude preparar el reconocimiento en español. Conéctate a internet la primera vez y vuelve a intentar.';

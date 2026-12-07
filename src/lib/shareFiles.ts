@@ -25,7 +25,7 @@ export async function shareFiles(files: File[]): Promise<'shared' | 'cancelled' 
   try {
     await navigator.share({
       files,
-      title: files.length === 1 ? files[0].name : 'Parcelas KMZ',
+      title: files.length === 1 ? files[0].name : 'Nan 1',
     });
     return 'shared';
   } catch (error) {
@@ -47,7 +47,7 @@ export async function shareOrDownload(files: File[]): Promise<'shared' | 'downlo
     try {
       await navigator.share({
         files,
-        title: files.length === 1 ? files[0].name : 'Parcelas KMZ',
+        title: files.length === 1 ? files[0].name : 'Nan 1',
       });
       return 'shared';
     } catch (error) {

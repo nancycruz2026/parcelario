@@ -37,8 +37,8 @@ export default defineConfig({
       filename: 'sw.ts',
       injectRegister: false,
       manifest: {
-        name: 'Parcelario — KMZ de parcelas',
-        short_name: 'Parcelario',
+        name: 'Nan 1',
+        short_name: 'Nan 1',
         description: 'Genera archivos KMZ de parcelas ejidales para Google Earth, en el teléfono y sin cuenta.',
         lang: 'es-MX',
         dir: 'ltr',

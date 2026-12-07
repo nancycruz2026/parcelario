@@ -300,7 +300,7 @@ export function App() {
       )}
       <header className="top">
         <p className="eyebrow">Google Earth · parcelas</p>
-        <h1>Parcelario</h1>
+        <h1>Nan 1</h1>
         <details className="help">
           <summary>Instalar en el iPhone</summary>
           <p>
