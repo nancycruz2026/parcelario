@@ -49,6 +49,7 @@ export default defineConfig({
         background_color: '#f3efe6',
         theme_color: '#1b3a2f',
         icons: [
+          { src: `${BASE}apple-touch-icon.png`, sizes: '180x180', type: 'image/png', purpose: 'any' },
           { src: `${BASE}icons/icon-192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
           { src: `${BASE}icons/icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
           { src: `${BASE}icons/icon-maskable-512.png`, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
@@ -72,7 +73,7 @@ export default defineConfig({
       injectManifest: {
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,svg,png,ico,wasm,mjs,woff,woff2}'],
-        globIgnores: ['**/tessdata/**', '**/vendor/tesseract/**', 'sw.js', '**/sw.js'],
+        globIgnores: ['**/tessdata/**', '**/vendor/tesseract/**', 'sw.js', '**/sw.js', '**/index.html', '**/icons/**', '**/apple-touch-icon*.png'],
       },
     }),
   ],

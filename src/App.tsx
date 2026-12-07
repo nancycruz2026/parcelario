@@ -304,8 +304,9 @@ export function App() {
         <details className="help">
           <summary>Instalar en el iPhone</summary>
           <p>
-            Ábrela en Safari, toca Compartir y elige Agregar a inicio. La primera vez, con internet, se guarda en el teléfono.
-            Después puedes capturar y generar el KMZ sin conexión. El satélite del mapa sí necesita red.
+            Ábrela en Safari, toca Compartir y elige Agregar a inicio. La dirección tiene que terminar en /parcelario/.
+            La primera vez, con internet, se guarda en el teléfono. Después puedes capturar y generar el KMZ sin conexión. El
+            satélite del mapa sí necesita red.
           </p>
           <p>
             Para recibir un PDF de WhatsApp: en el chat toca el archivo, elige Guardar en Archivos y luego, aquí, Subir PDF.
