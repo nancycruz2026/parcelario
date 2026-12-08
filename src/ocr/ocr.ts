@@ -21,7 +21,7 @@ async function getWorker(): Promise<TesseractWorker> {
         if (!simdSupported()) {
           throw new Error('Este teléfono no puede correr el reconocimiento de texto. Captura los datos a mano o sube un PDF con texto.');
         }
-        const worker = await createWorker('spa', 1, {
+        const worker = await createWorker('spa+eng', 1, {
           workerPath: publicUrl('vendor/tesseract/worker.min.js'),
           corePath: publicUrl('vendor/tesseract/tesseract-core-simd-lstm.wasm.js'),
           langPath: publicUrl('tessdata'),
@@ -51,25 +51,64 @@ async function getWorker(): Promise<TesseractWorker> {
   return workerPromise;
 }
 
+function looksLikeTable(text: string): boolean {
+  if (/cuadro|construcci|distancia|\beste\b|\bnorte\b|coordenad/i.test(text)) return true;
+  return (text.match(/\d{5,}/g) ?? []).length >= 4;
+}
+
 export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (value: number) => void): Promise<string> {
   progressListener = progress ?? (() => {});
   try {
     const worker = await getWorker();
     const prepared = prepareOcrCanvas(canvas);
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK, preserve_interword_spaces: '1' });
     const block = await worker.recognize(prepared);
-    progressListener(0.55);
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-    const sparse = await worker.recognize(prepared);
-    return `${block.data.text || ''}\n${sparse.data.text || ''}`;
+    progressListener(0.4);
+    const prose = block.data.text || '';
+    const binary = binarizeCanvas(prepared);
+    const table = looksLikeTable(prose);
+    await worker.setParameters({
+      tessedit_pageseg_mode: table ? PSM.SINGLE_COLUMN : PSM.SPARSE_TEXT,
+      preserve_interword_spaces: '1',
+    });
+    const second = await worker.recognize(table ? prepared : binary);
+    progressListener(0.75);
+    let third = '';
+    if (table) {
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, preserve_interword_spaces: '1' });
+      third = (await worker.recognize(binary)).data.text || '';
+    }
+    progressListener(1);
+    return [prose, second.data.text || '', third].filter((part) => part.trim()).join('\n');
   } finally {
     progressListener = () => {};
   }
 }
 
+function binarizeCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = source.width;
+  canvas.height = source.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return source;
+  ctx.drawImage(source, 0, 0);
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const gray = new Uint8ClampedArray(canvas.width * canvas.height);
+  const data = image.data;
+  for (let i = 0, p = 0; i < data.length; i += 4, p += 1) gray[p] = data[i];
+  const threshold = otsu(gray);
+  for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+    const value = gray[p] > threshold ? 255 : 0;
+    data[i] = value;
+    data[i + 1] = value;
+    data[i + 2] = value;
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
 function grayscaleOf(source: HTMLCanvasElement): { canvas: HTMLCanvasElement; gray: Uint8ClampedArray; width: number; height: number } {
-  const targetWidth = 2000;
-  const scale = source.width < targetWidth ? Math.min(2, targetWidth / source.width) : Math.min(1, 2400 / source.width);
+  const scale = source.width < 1700 ? Math.min(2, 2200 / source.width) : Math.min(1, 3600 / source.width);
   const width = Math.max(1, Math.round(source.width * scale));
   const height = Math.max(1, Math.round(source.height * scale));
   const canvas = document.createElement('canvas');

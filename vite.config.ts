@@ -14,6 +14,7 @@ function localAssets(): Plugin {
       mkdirSync('public/vendor/tesseract', { recursive: true });
       mkdirSync('public/vendor/pdfjs', { recursive: true });
       writeFileSync('public/tessdata/spa.traineddata', gunzipSync(readFileSync('vendor/spa.traineddata.gz')));
+      writeFileSync('public/tessdata/eng.traineddata', gunzipSync(readFileSync('vendor/eng.traineddata.gz')));
       cpSync('node_modules/tesseract.js/dist/worker.min.js', 'public/vendor/tesseract/worker.min.js');
       for (const name of ['tesseract-core-simd-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm']) {
         cpSync(`node_modules/tesseract.js-core/${name}`, `public/vendor/tesseract/${name}`);

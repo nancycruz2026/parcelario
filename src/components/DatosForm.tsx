@@ -24,6 +24,7 @@ type Props = {
   exporting: boolean;
   note: string | null;
   gaps: string[];
+  readText: string;
   kmzName: string | null;
   onChange: (draft: Draft) => void;
   onNotice: (message: string) => void;
@@ -40,6 +41,7 @@ export function DatosForm({
   exporting,
   note,
   gaps,
+  readText,
   kmzName,
   onChange,
   onNotice,
@@ -154,6 +156,12 @@ export function DatosForm({
         <p className="lede">Pega la tabla del certificado o escríbela. El orden es vértice, X (este) y Y (norte).</p>
         {gaps.includes('tabla de vértices') && (
           <p className="note">No leí la tabla de vértices. Pégala o escríbela; lo demás del formulario sigue editable.</p>
+        )}
+        {readText && gaps.length > 0 && (
+          <details className="ocr-raw">
+            <summary>Texto leído</summary>
+            <pre>{readText}</pre>
+          </details>
         )}
         <VertexTable vertices={draft.vertices} onChange={(vertices) => patch({ vertices })} onNotice={onNotice} />
       </section>

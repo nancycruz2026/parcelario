@@ -14,7 +14,7 @@ import { fileToCanvas, recognizeCanvas } from './ocr/ocr';
 import { mergeParsed, parseCertificateText, parseSummary } from './lib/parseDocument';
 import { subscribeUpdate } from './lib/updates';
 import { downloadFiles, kmzFile, shareFiles, shareOrDownload } from './lib/shareFiles';
-import type { Draft, PageReport } from './types';
+import type { Draft, PageReport, ParsedDocument } from './types';
 
 type Tab = 'datos' | 'foto' | 'pdf' | 'historial' | 'proyectos';
 
@@ -33,7 +33,10 @@ export function App() {
   const [exporting, setExporting] = useState(false);
   const [gaps, setGaps] = useState<string[]>([]);
   const [kmzReady, setKmzReady] = useState<File | null>(null);
+  const [readText, setReadText] = useState('');
   const draftRef = useRef(draft);
+  const pdfParsedRef = useRef<ParsedDocument | null>(null);
+  const pdfTextRef = useRef('');
   draftRef.current = draft;
 
   const assessment = useMemo(() => assessDraft(draft), [draft]);
@@ -107,7 +110,10 @@ export function App() {
         setBusy(update.message);
         setPages(update.pages);
       });
-      const parsed = parseCertificateText(read.text);
+      pdfParsedRef.current = parseCertificateText(read.text);
+      pdfTextRef.current = read.text;
+      setReadText(combinedReadText(read.text, shots));
+      const parsed = mergedReading(pdfParsedRef.current, shots);
       setDraft(applyParsed(draftRef.current, parsed));
       setKmzReady(null);
       setGaps(parsed.missing);
@@ -122,13 +128,13 @@ export function App() {
   }
 
   function applyPhotos(list: Array<PhotoShot & { file: File; text?: string }>) {
-    const parsed = mergeParsed(
-      list.filter((shot) => shot.text !== undefined).map((shot) => parseCertificateText(shot.text ?? '')),
-    );
+    setReadText(combinedReadText(pdfTextRef.current, list));
+    if (list.some((shot) => shot.text === undefined)) return;
+    const parsed = mergedReading(pdfParsedRef.current, list);
     setDraft(applyParsed(draftRef.current, parsed));
     setKmzReady(null);
     setGaps(parsed.missing);
-    setNote(list.some((shot) => !shot.text) ? null : parseSummary(parsed));
+    setNote(parseSummary(parsed));
   }
 
   async function readNewShots(list: Array<PhotoShot & { file: File; text?: string }>) {
@@ -140,10 +146,10 @@ export function App() {
       for (let index = 0; index < pending.length; index += 1) {
         const shot = pending[index];
         const place = next.findIndex((item) => item.id === shot.id) + 1;
-        setBusy(`Foto ${place} de ${next.length}: preparando…`);
+        setBusy(`Leyendo foto ${place} de ${next.length}…`);
         const canvas = await fileToCanvas(shot.file);
         const text = await recognizeCanvas(canvas, (progress) => {
-          setBusy(`Foto ${place} de ${next.length}: leyendo ${Math.round(progress * 100)} %`);
+          setBusy(`Leyendo foto ${place} de ${next.length}… ${Math.round(progress * 100)} %`);
         });
         shot.text = text;
         setShots([...next]);
@@ -338,6 +344,7 @@ export function App() {
             exporting={exporting}
             note={note}
             gaps={gaps}
+            readText={readText}
             kmzName={kmzReady?.name ?? null}
             onChange={changeDraft}
             onNotice={showToast}
@@ -347,6 +354,9 @@ export function App() {
               setGaps([]);
               setPages(null);
               setPdfName(null);
+              setReadText('');
+              pdfParsedRef.current = null;
+              pdfTextRef.current = '';
               setKmzReady(null);
             }}
             onGenerate={() => void generateCurrent()}
@@ -371,7 +381,9 @@ export function App() {
             note={note}
             fileName={pdfName}
             pages={pages}
+            readText={readText}
             onFile={(file) => void runPdf(file)}
+            onPhotos={addShots}
             onReview={() => setTab('datos')}
           />
         )}
@@ -402,4 +414,17 @@ export function App() {
       )}
     </div>
   );
+}
+
+function combinedReadText(pdfText: string, list: Array<{ text?: string }>): string {
+  return [pdfText, ...list.map((shot) => shot.text ?? '')].map((part) => part.trim()).filter(Boolean).join('\n\n');
+}
+
+function mergedReading(pdf: ParsedDocument | null, list: Array<{ text?: string }>): ParsedDocument {
+  const parts = [
+    ...(pdf ? [pdf] : []),
+    ...list.filter((shot) => shot.text !== undefined).map((shot) => parseCertificateText(shot.text ?? '')),
+  ];
+  if (!parts.length) return parseCertificateText('');
+  return mergeParsed(parts);
 }

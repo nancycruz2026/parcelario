@@ -19,10 +19,22 @@ function mexicoPair(nums: number[]): { x: number; y: number } | null {
 
 function coordTokens(line: string): number[] {
   const out: number[] = [];
-  const re = /\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,4})?|\d{5,8}(?:[.,]\d{1,4})?/g;
+  const seen = new Set<number>();
+  const re =
+    /(?<![\d])(?:([12])\s*[., ]\s*(\d{3})\s*[., ]\s*(\d{3})\s*[.,]\s*(\d{3})|(\d{3})\s*[, ]\s*(\d{3})\s*[.,]\s*(\d{3})|([12]\d{6})\s*[.,]\s*(\d{3})|([1-9]\d{5})\s*[.,]\s*(\d{3})|\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,4})?|\d{5,8}(?:[.,]\d{1,4})?)(?![\d])/g;
   for (const match of line.matchAll(re)) {
-    const n = parseCoord(match[0]);
-    if (n != null) out.push(n);
+    const n = match[1]
+      ? Number(`${match[1]}${match[2]}${match[3]}.${match[4]}`)
+      : match[5]
+        ? Number(`${match[5]}${match[6]}.${match[7]}`)
+        : match[8]
+          ? Number(`${match[8]}.${match[9]}`)
+          : match[10]
+            ? Number(`${match[10]}.${match[11]}`)
+            : parseCoord(match[0]);
+    if (n == null || seen.has(n)) continue;
+    seen.add(n);
+    out.push(n);
   }
   return out;
 }
@@ -119,5 +131,44 @@ export function parseVertexTable(text: string): ParsedVertex[] {
     }
     remember(out, vertex);
   }
+  if (out.length >= 3) return out;
+  const scanned = scanUtmPairs(text);
+  if (scanned.length > out.length) return scanned;
+  for (const pair of scanned) remember(out, pair);
   return out;
+}
+
+/** Easting (6 digits) and northing (7 digits) even when OCR splits them onto their own lines. */
+function scanUtmPairs(text: string): ParsedVertex[] {
+  const hits: Array<{ index: number; kind: 'e' | 'n'; value: number }> = [];
+  const re =
+    /(?<![\d])(?:([12])\s*[., ]\s*(\d{3})\s*[., ]\s*(\d{3})\s*[.,]\s*(\d{3})|(\d{3})\s*[, ]\s*(\d{3})\s*[.,]\s*(\d{3})|([12]\d{6})\s*[.,]\s*(\d{3})|([1-9]\d{5})\s*[.,]\s*(\d{3}))(?![\d])/g;
+  for (const match of text.matchAll(re)) {
+    if (match[1]) hits.push({ index: match.index ?? 0, kind: 'n', value: Number(`${match[1]}${match[2]}${match[3]}.${match[4]}`) });
+    else if (match[5]) hits.push({ index: match.index ?? 0, kind: 'e', value: Number(`${match[5]}${match[6]}.${match[7]}`) });
+    else if (match[8]) hits.push({ index: match.index ?? 0, kind: 'n', value: Number(`${match[8]}.${match[9]}`) });
+    else if (match[10]) hits.push({ index: match.index ?? 0, kind: 'e', value: Number(`${match[10]}.${match[11]}`) });
+  }
+  const pairs: ParsedVertex[] = [];
+  const used = new Set<number>();
+  for (let i = 0; i < hits.length; i += 1) {
+    if (used.has(i)) continue;
+    const here = hits[i];
+    let partner = -1;
+    for (let j = i + 1; j < hits.length; j += 1) {
+      if (hits[j].index - here.index > 80) break;
+      if (hits[j].kind !== here.kind) {
+        partner = j;
+        break;
+      }
+    }
+    if (partner < 0) continue;
+    used.add(i);
+    used.add(partner);
+    const east = here.kind === 'e' ? here.value : hits[partner].value;
+    const north = here.kind === 'n' ? here.value : hits[partner].value;
+    if (!isEast(east) || !isNorth(north)) continue;
+    pairs.push({ label: String(pairs.length + 1), x: formatCoord(east), y: formatCoord(north) });
+  }
+  return pairs;
 }

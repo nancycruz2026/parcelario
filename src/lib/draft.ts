@@ -69,7 +69,8 @@ export function applyParsed(draft: Draft, parsed: ParsedDocument): Draft {
   if (parsed.ejido) next.ejido = parsed.ejido;
   if (parsed.municipio) next.municipio = parsed.municipio;
   if (parsed.estado) next.estado = parsed.estado;
-  if (parsed.vertices.length >= 3) {
+  const blankTable = draft.vertices.every((vertex) => !vertex.x.trim() && !vertex.y.trim());
+  if (parsed.vertices.length >= 3 || (blankTable && parsed.vertices.length > 0)) {
     next.vertices = parsed.vertices.map((vertex) => ({ id: newId(), ...vertex }));
   }
   return next;

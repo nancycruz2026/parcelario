@@ -302,6 +302,19 @@ input:focus, textarea:focus, button:focus-visible {
 
 .progress { margin: 12px 0; font-weight: 600; color: var(--green); }
 .file-name { font-weight: 600; margin: 12px 0 0; word-break: break-word; }
+.ocr-raw { margin-top: 12px; }
+.ocr-raw summary { cursor: pointer; }
+.ocr-raw pre {
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 13px;
+  background: #fff;
+  color: #1b3a2f;
+  padding: 10px;
+  border-radius: 8px;
+}
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pages { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 6px; }
 .pages li {
   background: #e7f0ea;

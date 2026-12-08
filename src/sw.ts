@@ -12,7 +12,7 @@ declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<string | { url: string; revision: string | null }>;
 };
 
-const OCR_CACHE = 'ocr-assets-v4';
+const OCR_CACHE = 'ocr-assets-v5';
 
 let broadcastUpdate = false;
 

@@ -1,4 +1,5 @@
 import type { PDFPageProxy } from 'pdfjs-dist';
+import { fittedSize, pixelScale } from '../lib/pagePixels';
 import { publicUrl } from '../lib/publicUrl';
 import type { PageReport } from '../types';
 import { layoutTextItems, type TextPiece } from './layout';
@@ -39,20 +40,104 @@ function piecesFromItems(items: unknown[]): TextPiece[] {
   return pieces;
 }
 
+const MAX_PIXELS = 12_000_000;
+const PAINT_IMAGE = 85;
+const PAINT_INLINE_IMAGE = 86;
+const PAINT_IMAGE_REPEAT = 88;
+
+function drawFitted(source: CanvasImageSource, width: number, height: number): HTMLCanvasElement {
+  const fitted = fittedSize(width, height);
+  const canvas = document.createElement('canvas');
+  canvas.width = fitted.width;
+  canvas.height = fitted.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('No pude preparar la página para leerla.');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+type StoredImage = {
+  width?: number;
+  height?: number;
+  bitmap?: CanvasImageSource;
+  data?: Uint8ClampedArray;
+};
+
+type ObjectBag = {
+  has(id: string): boolean;
+  get(id: string): unknown;
+  get(id: string, callback: (data: unknown) => void): null;
+};
+
+/** A CamScanner page is one JPEG the size of the photo. Re-rendering that page at 2× blows the canvas limit. */
+async function singleImageCanvas(page: PDFPageProxy): Promise<HTMLCanvasElement | null> {
+  const ops = await page.getOperatorList();
+  const names: string[] = [];
+  let inline = 0;
+  for (let i = 0; i < ops.fnArray.length; i += 1) {
+    const fn = ops.fnArray[i];
+    if (fn === PAINT_INLINE_IMAGE) inline += 1;
+    if (fn !== PAINT_IMAGE && fn !== PAINT_IMAGE_REPEAT) continue;
+    const name = ops.argsArray[i]?.[0];
+    if (typeof name === 'string') names.push(name);
+  }
+  if (inline > 0 || names.length !== 1) return null;
+  const bag = (page as PDFPageProxy & { objs: ObjectBag }).objs;
+  const record = await new Promise<StoredImage | null>((resolve) => {
+    const finish = (data: unknown) => resolve(data && typeof data === 'object' ? (data as StoredImage) : null);
+    try {
+      if (bag.has(names[0])) {
+        finish(bag.get(names[0]));
+        return;
+      }
+    } catch {
+      // The image is still decoding.
+    }
+    const timer = setTimeout(() => resolve(null), 4000);
+    bag.get(names[0], (data: unknown) => {
+      clearTimeout(timer);
+      finish(data);
+    });
+  });
+  if (!record?.width || !record.height) return null;
+  if (record.bitmap) return drawFitted(record.bitmap, record.width, record.height);
+  if (record.data && record.width * record.height <= MAX_PIXELS && record.data.length >= record.width * record.height * 4) {
+    const full = document.createElement('canvas');
+    full.width = record.width;
+    full.height = record.height;
+    const ctx = full.getContext('2d');
+    if (!ctx) return null;
+    const pixels = new Uint8ClampedArray(record.width * record.height * 4);
+    pixels.set(record.data.subarray(0, pixels.length));
+    ctx.putImageData(new ImageData(pixels, record.width, record.height), 0, 0);
+    return drawFitted(full, record.width, record.height);
+  }
+  return null;
+}
+
 async function renderPage(page: PDFPageProxy): Promise<HTMLCanvasElement> {
-  let viewport = page.getViewport({ scale: 2 });
-  const maxPixels = 2_400_000;
-  const area = viewport.width * viewport.height;
-  if (area > maxPixels) viewport = page.getViewport({ scale: 2 * Math.sqrt(maxPixels / area) });
+  const extracted = await singleImageCanvas(page).catch(() => null);
+  if (extracted && extracted.width > 1 && extracted.height > 1) return extracted;
+  const unit = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: pixelScale(unit.width, unit.height) });
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.ceil(viewport.width));
   canvas.height = Math.max(1, Math.ceil(viewport.height));
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('No pude preparar la página para leerla.');
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({ canvasContext: ctx, viewport }).promise;
   return canvas;
+}
+
+function pageHasText(text: string): boolean {
+  const letters = text.replace(/[^0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+  // CamScanner stores only the page number ("1", "2") in the text layer.
+  if (letters.length < 50) return false;
+  return /parcela|superficie|certificado|t[ií]tulo/i.test(text);
 }
 
 export type PdfProgress = {
@@ -84,26 +169,45 @@ export async function readPdf(file: Blob, onProgress?: (update: PdfProgress) => 
   const chunks: string[] = [];
   const report = (message: string) => onProgress?.({ message, pages: [...pages] });
   for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
-    report(`Página ${pageNumber} de ${total}…`);
-    const page = await doc.getPage(pageNumber);
-    const content = await page.getTextContent();
-    const text = layoutTextItems(piecesFromItems(content.items));
-    const letters = text.replace(/[^0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
-    if (letters.length >= 20) {
-      pages.push({ page: pageNumber, kind: 'texto', chars: letters.length });
-      chunks.push(text);
-      report(`Página ${pageNumber} de ${total}: texto del PDF`);
-      continue;
+    report(`Leyendo página ${pageNumber} de ${total}…`);
+    try {
+      const page = await doc.getPage(pageNumber);
+      let embedded = '';
+      try {
+        const content = await page.getTextContent();
+        embedded = layoutTextItems(piecesFromItems(content.items));
+      } catch {
+        embedded = '';
+      }
+      if (pageHasText(embedded)) {
+        pages.push({ page: pageNumber, kind: 'texto', chars: embedded.replace(/\s/g, '').length });
+        chunks.push(embedded);
+        report(`Leyendo página ${pageNumber} de ${total}… texto del PDF`);
+        continue;
+      }
+      const canvas = await renderPage(page);
+      const { recognizeCanvas } = await import('./ocr');
+      const ocrText = await recognizeCanvas(canvas, (progress) => {
+        report(`Leyendo página ${pageNumber} de ${total}… ${Math.round(progress * 100)} %`);
+      });
+      const combined = [embedded.trim(), ocrText.trim()].filter(Boolean).join('\n');
+      pages.push({ page: pageNumber, kind: 'ocr', chars: combined.replace(/\s/g, '').length });
+      chunks.push(combined);
+      if (!combined.trim()) {
+        report(`Leyendo página ${pageNumber} de ${total}… no encontré texto`);
+      }
+    } catch (error) {
+      console.error(error);
+      if (error instanceof Error && /reconocimiento|idioma|teléfono/i.test(error.message)) throw error;
+      pages.push({ page: pageNumber, kind: 'ocr', chars: 0 });
+      const detail = error instanceof Error && error.message.startsWith('No ') ? error.message : 'No pude leer esta página.';
+      chunks.push('');
+      report(`${detail} Sigo con la página ${Math.min(pageNumber + 1, total)} de ${total}.`);
     }
-    report(`Página ${pageNumber} de ${total}: preparando la imagen…`);
-    const canvas = await renderPage(page);
-    const { recognizeCanvas } = await import('./ocr');
-    const ocrText = await recognizeCanvas(canvas, (progress) => {
-      report(`Página ${pageNumber} de ${total}: leyendo ${Math.round(progress * 100)} %`);
-    });
-    pages.push({ page: pageNumber, kind: 'ocr', chars: ocrText.replace(/\s/g, '').length });
-    chunks.push(ocrText);
-    report(`Página ${pageNumber} de ${total}: lista`);
+  }
+
+  if (!chunks.some((chunk) => chunk.trim())) {
+    throw new Error('No pude leer el texto de ese PDF. Prueba de nuevo con internet o agrega fotos de las páginas.');
   }
 
   return {

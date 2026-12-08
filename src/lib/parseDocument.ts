@@ -81,7 +81,8 @@ function clean(value: string | undefined, max: number): string | undefined {
     .replace(/[|]+/g, ' ')
     .replace(/^[^0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+/, '')
     .replace(/\s+/g, ' ')
-    .replace(/[.,;:]+$/, '')
+    .replace(/[\s.,;:_—–-]+$/g, '')
+    .replace(/([A-ZÁÉÍÓÚÜÑ]{4,}?)(JAVIER|JOSE|MARIA|GUADALUPE|HERNANDEZ|LOPEZ|GARCIA)\b/g, '$1 $2')
     .trim();
   if (text.length < 2 || text.length > max) return undefined;
   return text;
@@ -94,7 +95,8 @@ function ocrDigits(value: string): string {
 export function normalizeZona(value: string): string {
   let token = value.trim().split(/[\s,;]+/)[0]?.replace(/[.,;:]+$/, '') ?? '';
   token = token.replace(/\s+/g, '');
-  if (/^[2zZ][-–]?\d/.test(token)) token = token.replace(/^[2zZ]/, 'Z');
+  // A scanned Z is often read as 2 or 7: "7-07" next to a polygon is Z-07.
+  if (/^[27zZ][-–]?\d/.test(token)) token = token.replace(/^[27zZ]/, 'Z');
   const code = token.match(/^Z-?([0-9OoIl|]{1,3})([A-Za-z])?$/i);
   if (!code) return token;
   const digits = ocrDigits(code[1]).replace(/^0+(?=\d)/, '');
@@ -122,7 +124,7 @@ function extractZonePolygon(fragment: string): { zona?: string; poligono?: strin
   }
   const compact = text.replace(/pol[ií]gono/gi, ' ').replace(/\bzona\b/gi, ' ');
   const code = compact.match(
-    /([z2]\s*-\s*[0-9oOilI|]{1,3}|[z2][0-9oOilI|]{2,3})[\s.,\-–]*([p]?\s*[0-9oOilI|]{1,3}\s*\/\s*[0-9oOilI|]{1,3})/i,
+    /([z27]\s*-\s*[0-9oOilI|]{1,3}|[z27][0-9oOilI|]{2,3})[\s.,\-–]*([p]?\s*[0-9oOilI|]{1,3}\s*\/\s*[0-9oOilI|]{1,3})/i,
   );
   if (!code) return {};
   return {
@@ -241,16 +243,31 @@ export function parseCertificateText(raw: string): ParsedDocument {
     found.push('ejido');
   }
 
-  const municipio = clean(firstMatch(text, [/(?:^|\n)\s*municipio\b\s*(?:de\s+)?[:.#-]?\s*([^\n,]+)/i]), 60);
+  const municipio = sanePlace(firstMatch(text, [/(?:^|\n)\s*municipio\b\s*(?:de\s+)?[:.#_-]*\s*([^\n,]+)/i]));
   if (municipio) {
-    result.municipio = municipio.replace(/^(?:de|del)\s+/i, '');
+    result.municipio = municipio;
     found.push('municipio');
   }
 
-  const estado = clean(firstMatch(text, [/(?:^|\n)\s*estado\b\s*(?:de\s+)?[:.#-]?\s*([^\n,]+)/i]), 40);
-  if (estado) {
-    result.estado = estado.replace(/^(?:de|del)\s+/i, '');
+  const estado = sanePlace(firstMatch(text, [/(?:^|\n)\s*estado\b\s*(?:de\s+)?[:.#_-]*\s*([^\n,]+)/i]));
+  if (estado && !/\b(?:unidos|civil|casado|solter[oa]|profesionista|ocupaci[oó]n)\b/i.test(estado)) {
+    result.estado = estado;
     found.push('estado');
+  }
+
+  if ((!result.municipio && /municipio/i.test(text)) || !result.estado) {
+    const queretaro = text.match(/\bqu?er[eé]taro\b/i);
+    if (queretaro) {
+      const written = queretaro[0];
+      if (!result.municipio && /municipio/i.test(text)) {
+        result.municipio = written;
+        found.push('municipio');
+      }
+      if (!result.estado) {
+        result.estado = written;
+        found.push('estado');
+      }
+    }
   }
 
   result.vertices = parseVertexTable(text);
@@ -272,22 +289,96 @@ export function parseCertificateText(raw: string): ParsedDocument {
   return result;
 }
 
+function sanePlace(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const words = value
+    .replace(/[_|]+/g, ' ')
+    .replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length >= 3 && /^[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]*$/.test(word) && !/[a-záéíóúüñ][A-ZÁÉÍÓÚÜÑ]/.test(word));
+  if (words.length === 1 && words[0].length < 6) return undefined;
+  if (words.some((word) => word.length >= 4)) return words.slice(0, 4).join(' ');
+  const folded = value.normalize('NFD').replace(/\p{M}/gu, '');
+  if (/queretar|eretar/i.test(folded)) return 'Querétaro';
+  return undefined;
+}
+
+/** OCR often writes the hectare hyphen as a dot: 3.90-52.291. */
+function canonicalizeSuperficie(raw: string): string | undefined {
+  let token = raw.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/\s+/g, '').replace(/[‐‑‒–—]/g, '-');
+  const dotted = token.match(/^(\d{1,4})[.](\d{2})[-.](\d{2}(?:[.,]\d+)?)/);
+  if (dotted) token = `${dotted[1]}-${dotted[2]}-${dotted[3].replace(',', '.')}`;
+  const glued = token.match(/^(\d{1,3})-(\d{2})(\d{2,}(?:\.\d+)?)$/);
+  if (glued) token = `${glued[1]}-${glued[2]}-${glued[3]}`;
+  const parsed = parseSuperficie(token);
+  if (!parsed || parsed.squareMeters <= 0 || parsed.areas > 99) return undefined;
+  return parsed.canonical;
+}
+
+const WORD_NUMBER: Record<string, number> = {
+  cero: 0, uno: 1, un: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9,
+  diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17,
+  dieciocho: 18, diecinueve: 19, veinte: 20, veintiuno: 21, veintidos: 22, veintitres: 23, veinticuatro: 24,
+  veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29, treinta: 30,
+  cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, ciento: 100,
+  doscientos: 200, trescientos: 300, cuatrocientos: 400, quinientos: 500, seiscientos: 600,
+  setecientos: 700, ochocientos: 800, novecientos: 900,
+};
+
+function wordsToNumber(phrase: string): number | undefined {
+  const parts = phrase
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/-/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word && word !== 'y');
+  if (!parts.length) return undefined;
+  let total = 0;
+  for (const part of parts) {
+    if (!(part in WORD_NUMBER)) return undefined;
+    total += WORD_NUMBER[part];
+  }
+  return total;
+}
+
+function readSpokenSuperficie(text: string): string | undefined {
+  const flat = text.replace(/-/g, ' ');
+  const match = flat.match(
+    /([a-záéíóúüñ\s]+?)\s+hectareas?\s*[,;.]?\s+([a-záéíóúüñ\s]+?)\s+areas?\s*[,;.]?\s+([a-záéíóúüñ\s]+?)\s+punto\s+([a-záéíóúüñ\s]+)/i,
+  );
+  if (!match) return undefined;
+  const hectares = wordsToNumber(match[1]);
+  const areas = wordsToNumber(match[2]);
+  const whole = wordsToNumber(match[3]);
+  const fractionWords: string[] = [];
+  for (const word of match[4].split(/\s+/)) {
+    const key = word.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+    if (!key || key === 'y' || key in WORD_NUMBER) fractionWords.push(word);
+    else break;
+  }
+  const fraction = wordsToNumber(fractionWords.join(' '));
+  if (hectares == null || areas == null || whole == null || fraction == null || areas > 99) return undefined;
+  return canonicalizeSuperficie(`${hectares}-${areas}-${whole}.${String(fraction).padStart(3, '0')}`);
+}
+
 function readSuperficie(text: string): string | undefined {
   const patterns = [
-    /con\s+una\s+superficie\s+de\s+(\d+\s*-\s*\d+\s*-\s*\d+(?:[.,]\d+)?)/gi,
-    /superficie\b\s*(?:de\s+)?[:.#-]?\s*(\d+\s*-\s*\d+\s*-\s*\d+(?:[.,]\d+)?)/gi,
+    /con\s*una\s*superficie\s*de\s*([0-9oOilI][0-9oOilI.,\-]{3,24})/gi,
+    /superficie\b\s*(?:de\s*)?[:.#-]?\s*([0-9][0-9.,\-]{3,24})/gi,
     /superficie\b\s*(?:de\s+)?[:.#-]?\s*(\d+\s*(?:ha|has|hectáreas?|hectareas?)\s+\d+\s*(?:a|as|áreas?|areas?)\s+\d+(?:[.,]\d+)?)/gi,
   ];
-  let chosen: { canonical: string; squareMeters: number } | null = null;
   for (const pattern of patterns) {
+    let chosen: string | undefined;
     for (const match of text.matchAll(pattern)) {
-      const parsed = parseSuperficie(match[1] ?? '');
-      if (!parsed || parsed.squareMeters <= 0) continue;
-      if (!chosen || parsed.squareMeters > chosen.squareMeters) chosen = parsed;
+      const canonical = canonicalizeSuperficie(match[1] ?? '');
+      if (!canonical) continue;
+      chosen = canonical;
+      if (pattern.source.startsWith('con')) return chosen;
     }
-    if (chosen && pattern.source.startsWith('con')) break;
+    if (chosen) return chosen;
   }
-  return chosen?.canonical;
+  return readSpokenSuperficie(text);
 }
 
 export function mergeParsed(parts: ParsedDocument[]): ParsedDocument {
