@@ -103,6 +103,15 @@ function isNorth(n: number): boolean {
 
 /** Reads a vertex table from pasted text or OCR, in Este/Norte order. A distance column is ignored. */
 export function parseVertexTable(text: string): ParsedVertex[] {
+  const table = text.match(/TABLA\n([\s\S]*?)\nFIN TABLA/);
+  if (table) {
+    const fromTable = parseVertexLines(table[1]);
+    if (fromTable.length >= 3) return fromTable;
+  }
+  return parseVertexLines(text);
+}
+
+function parseVertexLines(text: string): ParsedVertex[] {
   const out: ParsedVertex[] = [];
   const lines = text.replace(/\r/g, '').split('\n');
   let pendingEast: number | null = null;

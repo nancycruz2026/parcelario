@@ -85,8 +85,10 @@ export function assessDraft(draft: Draft): Assessment {
   if (declared && computedM2 != null) {
     diffM2 = computedM2 - declared.squareMeters;
     diffPct = declared.squareMeters > 0 ? (diffM2 / declared.squareMeters) * 100 : null;
-    if (Math.abs(diffPct ?? 0) >= 1 || Math.abs(diffM2) >= 100) {
-      warnings.push('La superficie calculada y la del documento no coinciden. Conviene revisar vértices y sistema de coordenadas.');
+    if (diffPct != null && Math.abs(diffPct) > 1) {
+      warnings.push(
+        `La superficie de los vértices y la del documento difieren ${Math.abs(diffPct).toFixed(1)} %. Revisa el cuadro de construcción.`,
+      );
     }
   }
 

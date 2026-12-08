@@ -1,5 +1,6 @@
 import { createWorker, PSM, type Worker as TesseractWorker } from 'tesseract.js';
 import { publicUrl } from '../lib/publicUrl';
+import { readConstructionTable } from './table';
 
 let workerPromise: Promise<TesseractWorker> | null = null;
 let progressListener: (progress: number) => void = () => {};
@@ -61,10 +62,19 @@ export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (val
   try {
     const worker = await getWorker();
     const prepared = prepareOcrCanvas(canvas);
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK, preserve_interword_spaces: '1' });
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+      tessedit_char_whitelist: '',
+      preserve_interword_spaces: '1',
+    });
     const block = await worker.recognize(prepared);
-    progressListener(0.4);
+    progressListener(0.35);
     const prose = block.data.text || '';
+    const tableText = await readConstructionTable(prepared, recognizeDigits);
+    if (tableText) {
+      progressListener(1);
+      return `${prose}\n${tableText}`;
+    }
     const binary = binarizeCanvas(prepared);
     const table = looksLikeTable(prose);
     await worker.setParameters({
@@ -82,6 +92,20 @@ export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (val
     return [prose, second.data.text || '', third].filter((part) => part.trim()).join('\n');
   } finally {
     progressListener = () => {};
+  }
+}
+
+async function recognizeDigits(canvas: HTMLCanvasElement): Promise<string> {
+  const worker = await getWorker();
+  await worker.setParameters({
+    tessedit_pageseg_mode: PSM.SINGLE_LINE,
+    tessedit_char_whitelist: '0123456789.,',
+  });
+  try {
+    const result = await worker.recognize(canvas);
+    return result.data.text || '';
+  } finally {
+    await worker.setParameters({ tessedit_char_whitelist: '' });
   }
 }
 

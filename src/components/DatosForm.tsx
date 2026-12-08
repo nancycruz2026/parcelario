@@ -127,6 +127,11 @@ export function DatosForm({
             placeholder="10-20-32.230"
             onChange={(event) => patch({ superficie: event.target.value })}
           />
+          {assessment.diffPct != null && Math.abs(assessment.diffPct) > 1 && (
+            <small className="eq bad">
+              La superficie de los vértices y la del documento difieren {Math.abs(assessment.diffPct).toFixed(1)} %. Revisa el cuadro de construcción.
+            </small>
+          )}
           <small className={draft.superficie.trim() && !assessment.declared ? 'eq bad' : 'eq'}>
             {assessment.declared
               ? `Equivalente: ${assessment.declared.hectaresText} ha`

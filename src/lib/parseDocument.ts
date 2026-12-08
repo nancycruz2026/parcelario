@@ -138,10 +138,20 @@ function isColindancia(text: string, index: number): boolean {
   return /\bcon\s+(?:la\s+|el\s+|los\s+)?$/i.test(before);
 }
 
+function countNumber(text: string, numero: string): number {
+  return [...text.matchAll(new RegExp(`(?<![\\d])${numero}(?![\\d])`, 'g'))].length;
+}
+
+function oneDigitApart(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
+  let diffs = 0;
+  for (let i = 0; i < left.length; i += 1) if (left[i] !== right[i]) diffs += 1;
+  return diffs === 1;
+}
+
 function findParcela(text: string): { numero?: string; zona?: string; poligono?: string } {
   const re = /parcela\b\s*(?:n[^\s\d]{0,3})?\s*[:.#°*\-]*\s*(\d{1,6})([^\n]{0,48})/gi;
-  let best: { numero?: string; zona?: string; poligono?: string } | null = null;
-  let bestScore = -1;
+  const found: Array<{ numero: string; zona?: string; poligono?: string; score: number }> = [];
   for (const match of text.matchAll(re)) {
     const index = match.index ?? 0;
     if (isColindancia(text, index)) continue;
@@ -151,12 +161,31 @@ function findParcela(text: string): { numero?: string; zona?: string; poligono?:
     if (zone.zona) score += 4;
     if (/n[°º]|no\b/i.test(match[0])) score += 2;
     if (/\b(?:respecto|ampara)\b/i.test(around)) score += 3;
-    if (score > bestScore) {
-      bestScore = score;
-      best = { numero: match[1], ...zone };
+    found.push({ numero: match[1], ...zone, score });
+  }
+  for (const match of text.matchAll(/sja\s*p?\s*(\d{2,4})\b/gi)) {
+    found.push({ numero: match[1], score: 1 });
+  }
+  if (!found.length) return {};
+  const zoned = found.reduce((best, item) => (item.score > best.score ? item : best), found[0]);
+  const numbers = [...new Set(found.map((item) => item.numero))];
+  const scoreOf = (numero: string) =>
+    Math.max(...found.filter((item) => item.numero === numero).map((item) => item.score));
+  let chosen = numbers[0];
+  let bestCount = -1;
+  for (const numero of numbers) {
+    const count = countNumber(text, numero);
+    const titled = new RegExp(`sja\\s*p?\\s*${numero}\\b`, 'i').test(text);
+    const currentTitled = new RegExp(`sja\\s*p?\\s*${chosen}\\b`, 'i').test(text);
+    const betterCount = count > bestCount;
+    const tieBrokenByTitle = count === bestCount && titled && !currentTitled && oneDigitApart(numero, chosen);
+    const tieBrokenByScore = count === bestCount && !titled && !currentTitled && scoreOf(numero) > scoreOf(chosen);
+    if (betterCount || tieBrokenByTitle || tieBrokenByScore) {
+      chosen = numero;
+      bestCount = count;
     }
   }
-  return best ?? {};
+  return { numero: chosen, zona: zoned.zona, poligono: zoned.poligono };
 }
 
 export function parseCertificateText(raw: string): ParsedDocument {
