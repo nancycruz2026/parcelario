@@ -36,8 +36,8 @@ describe('OCR ruidoso del título', () => {
     expect(parsed.titular).toContain('FRANCISCO JAVIER');
     expect(parsed.superficie).toBe('3-90-52.291');
     expect(parsed.ejido).toBe('SAN JOSE EL ALTO');
-    expect(parsed.municipio?.toUpperCase()).toContain('QUERETARO');
-    expect(parsed.estado?.toUpperCase()).toContain('QUERETARO');
+    expect(parsed.municipio).toBe('QUERÉTARO');
+    expect(parsed.estado).toBe('QUERÉTARO');
   });
 
   it('lee la parcela 242 de CamScanner aunque la Z parezca 7 y la superficie venga pegada', () => {

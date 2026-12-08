@@ -1,4 +1,4 @@
-import type { Assessment } from '../lib/assess';
+import { formatDiffPercent, type Assessment } from '../lib/assess';
 import type { Draft, UtmZone } from '../types';
 import { ColorPicker } from './ColorPicker';
 import { MapPreview } from './MapPreview';
@@ -129,7 +129,7 @@ export function DatosForm({
           />
           {assessment.diffPct != null && Math.abs(assessment.diffPct) > 1 && (
             <small className="eq bad">
-              La superficie de los vértices y la del documento difieren {Math.abs(assessment.diffPct).toFixed(1)} %. Revisa el cuadro de construcción.
+              La superficie de los vértices y la del documento difieren {formatDiffPercent(assessment.diffPct)} %. Revisa el cuadro de construcción.
             </small>
           )}
           <small className={draft.superficie.trim() && !assessment.declared ? 'eq bad' : 'eq'}>

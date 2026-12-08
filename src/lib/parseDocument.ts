@@ -67,13 +67,6 @@ function firstMatch(text: string, patterns: RegExp[]): string | undefined {
   return undefined;
 }
 
-function placeName(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const words = value.split(/\s+/).filter((word) => /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,16}$/.test(word));
-  if (words.length < 2) return undefined;
-  return words.join(' ');
-}
-
 function clean(value: string | undefined, max: number): string | undefined {
   if (!value) return undefined;
   const cut = value.split(/\b(?:municipio|estado|con una|a favor|superficie|nacido|colindan)\b/i)[0] ?? value;
@@ -166,6 +159,14 @@ function findParcela(text: string): { numero?: string; zona?: string; poligono?:
   for (const match of text.matchAll(/sja\s*p?\s*(\d{2,4})\b/gi)) {
     found.push({ numero: match[1], score: 1 });
   }
+  const besideZone = text.match(/(\d{2,4})\s+([zZ27]\s*-\s*[0-9]{2})\s+((?:[pP])?\s*[0-9]{1,2}\s*\/\s*[0-9]{1,2})/);
+  if (besideZone?.[1]) {
+    return {
+      numero: besideZone[1],
+      zona: normalizeZona(besideZone[2] ?? ''),
+      poligono: normalizePoligono(besideZone[3] ?? ''),
+    };
+  }
   if (!found.length) return {};
   const zoned = found.reduce((best, item) => (item.score > best.score ? item : best), found[0]);
   const numbers = [...new Set(found.map((item) => item.numero))];
@@ -202,14 +203,14 @@ export function parseCertificateText(raw: string): ParsedDocument {
   }
 
   const numero = firstMatch(text, [
-    /t[ií]tulo\s+de\s+propiedad\s*(?:n[°ºo.]|no\.?)?\s*[:.]?\s*([0-9][0-9A-Z/\-]{3,})/i,
+    /t[ií]tulo\s+de\s+propiedad[\s\S]{0,80}?(?:n\s*[°ººo*.]|no\.?)?\s*[:.]?\s*([0-9][0-9\s/]{5,})/i,
+    /certificado\s+parcelario[\s\S]{0,80}?(?:n\s*[°ººo*.]|no\.?)?\s*[:.]?\s*([0-9][0-9\s/]{5,})/i,
+    /(?:n[uú]mero\s+de\s+(?:certificado|t[ií]tulo))\s*[:.#°-]*\s*([A-Z0-9\-/]*\d[A-Z0-9\-/]*)/i,
+    /(?:^|\n)[^\n]{0,16}(0{4,}\d{4,})(?!\d)/i,
     /n[°º*]\s*_?\s*([0-9]{4,}\/[0-9]{2,})/i,
-    /certificado\s+parcelario\s*(?:n[°ºo.]|no\.?)?\s*[:.]?\s*([0-9A-Z][0-9A-Z/\-]{2,})/i,
-    /(?:n[uú]mero\s+de\s+(?:certificado|t[ií]tulo)|(?:certificado|t[ií]tulo)\s*(?:n[uú]m(?:ero)?|no\.?|n[°º]))\s*[:.#°-]*\s*([A-Z0-9][A-Z0-9\-/]{2,})/i,
-    /(?:^|\n)\s*folio(?:\s+(?:real|agrario))?\s*[:.#-]?\s*([A-Z0-9][A-Z0-9\-/]{2,})/im,
   ]);
-  if (numero) {
-    result.numeroDocumento = numero.replace(/[.,;:]+$/, '');
+  if (numero && /\d{4,}/.test(numero)) {
+    result.numeroDocumento = numero.replace(/\s+/g, '').replace(/[.,;:]+$/, '');
     found.push(result.docType === 'titulo' ? 'número de título' : 'número de certificado');
   }
 
@@ -222,12 +223,15 @@ export function parseCertificateText(raw: string): ParsedDocument {
     found.push('número de parcela');
   }
 
+  const looseZone = text.match(
+    /([zZ27]\s*-\s*[0-9OoIl|]{2}|[zZ]\s*[0-9OoIl|]{2})\s*[,.\s-]*((?:p|P)?\s*[0-9OoIl|]{1,2}\s*\/\s*[0-9OoIl|]{1,2})/,
+  );
   const zona = clean(firstMatch(text, [/(?:^|\n)\s*zona\b\s*[:.#-]?\s*([^\n]+)/i]), 24);
   if (zona) {
     result.zona = normalizeZona(zona);
     found.push('zona');
-  } else if (clause.zona) {
-    result.zona = clause.zona;
+  } else if (clause.zona || looseZone?.[1]) {
+    result.zona = clause.zona || normalizeZona(looseZone?.[1] ?? '');
     found.push('zona');
   }
 
@@ -235,8 +239,8 @@ export function parseCertificateText(raw: string): ParsedDocument {
   if (poligono) {
     result.poligono = normalizePoligono(poligono);
     found.push('polígono');
-  } else if (clause.poligono) {
-    result.poligono = clause.poligono;
+  } else if (clause.poligono || looseZone?.[2]) {
+    result.poligono = clause.poligono || normalizePoligono(looseZone?.[2] ?? '');
     found.push('polígono');
   }
 
@@ -259,44 +263,28 @@ export function parseCertificateText(raw: string): ParsedDocument {
     found.push('superficie');
   }
 
-  const ejido = clean(
-    firstMatch(text, [/(?:^|\n|,)\s*(?:del?\s+)?(?:ejido|n[uú]cleo\s+agrario|comunidad)\b\s*[:.#-]?\s*([^\n,]+)/i]),
-    80,
-  );
-  const home = text.match(/domicilio\s+en\s+[^,\n]*,\s*([A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑ\s]{4,}?)\s*,/i);
-  const fromHome = home?.[1]?.replace(/\s+/g, ' ').trim();
-  const fromLabel = ejido?.replace(/^(?:del?\s+)/i, '');
-  const chosenEjido = placeName(fromLabel) || placeName(fromHome);
+  const ejidoRaw = firstMatch(text, [
+    /ejido\b\s*[:.#-]?\s*([A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑa-záéíóúüñ\s]{2,40}?)(?=\s*(?:,|$|\n|municipio|estado))/i,
+    /(?:^|\n|,)\s*(?:del?\s+)?(?:ejido|n[uú]cleo\s+agrario|comunidad)\b\s*[:.#-]?\s*([^\n,]+)/i,
+  ]);
+  const home = text.match(/domicilio\s+en\s+[^,\n]*,\s*([A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑa-záéíóúüñ\s]{3,}?)\s*,/i);
+  const birth = text.match(/\b([A-ZÁÉÍÓÚÜÑ]{6,})\s*,\s*[A-ZÁÉÍÓÚÜÑ]+\s*,\s*qu?er[eé]taro\b/i);
+  const chosenEjido = ejidoName(ejidoRaw) || ejidoName(home?.[1]) || ejidoName(birth?.[1]);
   if (chosenEjido) {
     result.ejido = chosenEjido;
     found.push('ejido');
   }
 
-  const municipio = sanePlace(firstMatch(text, [/(?:^|\n)\s*municipio\b\s*(?:de\s+)?[:.#_-]*\s*([^\n,]+)/i]));
+  const municipio = readMunicipio(text);
   if (municipio) {
     result.municipio = municipio;
     found.push('municipio');
   }
 
-  const estado = sanePlace(firstMatch(text, [/(?:^|\n)\s*estado\b\s*(?:de\s+)?[:.#_-]*\s*([^\n,]+)/i]));
-  if (estado && !/\b(?:unidos|civil|casado|solter[oa]|profesionista|ocupaci[oó]n)\b/i.test(estado)) {
+  const estado = readEstado(text);
+  if (estado) {
     result.estado = estado;
     found.push('estado');
-  }
-
-  if ((!result.municipio && /municipio/i.test(text)) || !result.estado) {
-    const queretaro = text.match(/\bqu?er[eé]taro\b/i);
-    if (queretaro) {
-      const written = queretaro[0];
-      if (!result.municipio && /municipio/i.test(text)) {
-        result.municipio = written;
-        found.push('municipio');
-      }
-      if (!result.estado) {
-        result.estado = written;
-        found.push('estado');
-      }
-    }
   }
 
   result.vertices = parseVertexTable(text);
@@ -318,6 +306,84 @@ export function parseCertificateText(raw: string): ParsedDocument {
   return result;
 }
 
+function ejidoName(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const words = value
+    .replace(/[_|—–-]+/g, ' ')
+    .split(/\s+/)
+    .map((word) => word.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, ''))
+    .filter((word) => word.length >= 3 || /^(?:el|san)$/i.test(word));
+  while (words[0] && /^(?:ejido|del|de|la|los|las)$/i.test(words[0])) words.shift();
+  if (words.length >= 2) return words.slice(0, 5).join(' ');
+  if (words[0] && words[0].length >= 6) return words[0];
+  return undefined;
+}
+
+function readablePlace(value: string): boolean {
+  const plain = value.normalize('NFD').replace(/\p{M}/gu, '');
+  if (!/^[A-Za-z]{4,}$/.test(plain) || /[a-z][A-Z]/.test(plain)) return false;
+  // "Soon" is a misread of an all-caps place. A real title-case name is longer.
+  if (plain !== plain.toUpperCase() && plain.length < 6) return false;
+  return true;
+}
+
+function neighborLine(lines: string[], index: number, step: number): string | undefined {
+  for (let i = index + step; i >= 0 && i < lines.length; i += step) {
+    if ((lines[i] ?? '').trim()) return lines[i];
+    if (Math.abs(i - index) > 3) return undefined;
+  }
+  return undefined;
+}
+
+function placeToken(line: string): string | undefined {
+  const match = line.trim().match(/^[^A-Za-zÁÉÍÓÚÜÑ]*([A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,})/);
+  const token = match?.[1];
+  if (!token || !readablePlace(token) || /^(?:estado|superficie|ejido|parcela|titulo|certificado)$/i.test(token)) return undefined;
+  return accentPlace(token);
+}
+
+function readMunicipio(text: string): string | undefined {
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    if (!/municipio\s*(?:de\b|:)/i.test(line)) continue;
+    const same = line.match(/municipio\s*(?:de|:)?\s*[^A-Za-zÁÉÍÓÚÜÑ\n]{0,12}([A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,})/i);
+    if (same?.[1] && readablePlace(same[1]) && !/^(?:estado|ejido|superficie|parcela)$/i.test(same[1])) return accentPlace(same[1]);
+    const previous = placeToken(neighborLine(lines, i, -1) ?? '');
+    if (previous) return previous;
+    const next = placeToken(neighborLine(lines, i, 1) ?? '');
+    if (next) return next;
+  }
+  const colon = text.match(/\b(col[oó]n)\b/i);
+  if (colon?.[1]) return accentPlace(colon[1].toUpperCase());
+  const cleanState = text.match(/\b(QUER[EÉ]TARO)\b/);
+  if (cleanState && /municipio/i.test(text)) return 'QUERÉTARO';
+  return undefined;
+}
+
+function readEstado(text: string): string | undefined {
+  const match = text.match(/estado\s+de\s+([^\n]+)/i);
+  if (!match) {
+    const bare = text.match(/\b(qu?er[eé]taro)\b/i);
+    return bare?.[1] ? accentPlace(bare[1]) : undefined;
+  }
+  const cut = (match[1] ?? '').replace(/\bconuna\b/gi, ' ').split(/,|\bcon\s*una\b/i)[0] ?? '';
+  const place = sanePlace(cut);
+  if (!place || /\b(?:unidos|civil|casado|solter|profesionista|ocupaci)/i.test(place)) {
+    const bare = text.match(/\b(qu?er[eé]taro)\b/i);
+    return bare?.[1] ? accentPlace(bare[1]) : undefined;
+  }
+  return accentPlace(place.split(/\s+/)[0] ?? place);
+}
+
+function accentPlace(value: string): string {
+  const plain = value.normalize('NFD').replace(/\p{M}/gu, '');
+  const upper = plain === plain.toUpperCase();
+  if (/^queretaro$/i.test(plain)) return upper ? 'QUERÉTARO' : 'Querétaro';
+  if (/^colon$/i.test(plain)) return upper ? 'COLÓN' : 'Colón';
+  return value;
+}
+
 function sanePlace(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const words = value
@@ -325,7 +391,7 @@ function sanePlace(value: string | undefined): string | undefined {
     .replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s]/g, ' ')
     .split(/\s+/)
     .filter((word) => word.length >= 3 && /^[A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]*$/.test(word) && !/[a-záéíóúüñ][A-ZÁÉÍÓÚÜÑ]/.test(word));
-  if (words.length === 1 && words[0].length < 6) return undefined;
+  if (words.length === 1 && words[0].length < 4) return undefined;
   if (words.some((word) => word.length >= 4)) return words.slice(0, 4).join(' ');
   const folded = value.normalize('NFD').replace(/\p{M}/gu, '');
   if (/queretar|eretar/i.test(folded)) return 'Querétaro';
@@ -371,19 +437,45 @@ function wordsToNumber(phrase: string): number | undefined {
   return total;
 }
 
+function numberKey(word: string): string {
+  const key = word
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/centi?areas?$/, '');
+  if (key === 'y') return 'y';
+  if (key in WORD_NUMBER) return key;
+  // The scan writes noventa as hoyenta: n→h and v→y.
+  const repaired = key.replace(/y/g, 'v').replace(/^h/, 'n');
+  return repaired in WORD_NUMBER ? repaired : '';
+}
+
+/** The amount is the number words sitting against the unit, not the paragraph before them. */
+function trailingNumber(phrase: string): number | undefined {
+  const keys = phrase.split(/\s+/).map(numberKey);
+  const tail: string[] = [];
+  for (let i = keys.length - 1; i >= 0; i -= 1) {
+    if (keys[i] === 'y') continue;
+    if (!keys[i]) break;
+    tail.unshift(keys[i]);
+  }
+  return tail.length ? wordsToNumber(tail.join(' ')) : undefined;
+}
+
 function readSpokenSuperficie(text: string): string | undefined {
   const flat = text.replace(/-/g, ' ');
   const match = flat.match(
     /([a-záéíóúüñ\s]+?)\s+hectareas?\s*[,;.]?\s+([a-záéíóúüñ\s]+?)\s+areas?\s*[,;.]?\s+([a-záéíóúüñ\s]+?)\s+punto\s+([a-záéíóúüñ\s]+)/i,
   );
   if (!match) return undefined;
-  const hectares = wordsToNumber(match[1]);
-  const areas = wordsToNumber(match[2]);
-  const whole = wordsToNumber(match[3]);
+  const hectares = trailingNumber(match[1] ?? '');
+  const areas = trailingNumber(match[2] ?? '');
+  const whole = trailingNumber(match[3] ?? '');
   const fractionWords: string[] = [];
-  for (const word of match[4].split(/\s+/)) {
-    const key = word.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
-    if (!key || key === 'y' || key in WORD_NUMBER) fractionWords.push(word);
+  for (const word of (match[4] ?? '').split(/\s+/)) {
+    const key = numberKey(word);
+    if (!word.trim()) continue;
+    if (key) fractionWords.push(key);
     else break;
   }
   const fraction = wordsToNumber(fractionWords.join(' '));

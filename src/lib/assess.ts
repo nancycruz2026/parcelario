@@ -27,6 +27,11 @@ export type Assessment = {
   closed: boolean;
 };
 
+export function formatDiffPercent(diffPct: number): string {
+  const abs = Math.abs(diffPct);
+  return abs >= 10 ? String(Math.round(abs)) : abs.toFixed(1);
+}
+
 function crsFromDraft(draft: Draft, errors: string[]): ProjectedCrs | null {
   if (draft.crsMode === 'utm') return { mode: 'utm', zone: draft.utmZone };
   const lon0 = parseMeridian(draft.centralMeridian);
@@ -87,7 +92,7 @@ export function assessDraft(draft: Draft): Assessment {
     diffPct = declared.squareMeters > 0 ? (diffM2 / declared.squareMeters) * 100 : null;
     if (diffPct != null && Math.abs(diffPct) > 1) {
       warnings.push(
-        `La superficie de los vértices y la del documento difieren ${Math.abs(diffPct).toFixed(1)} %. Revisa el cuadro de construcción.`,
+        `La superficie de los vértices y la del documento difieren ${formatDiffPercent(diffPct)} %. Revisa el cuadro de construcción.`,
       );
     }
   }

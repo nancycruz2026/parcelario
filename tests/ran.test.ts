@@ -35,8 +35,8 @@ describe('título RAN 235', () => {
     expect(parsed.titular).toBe('SANCHEZ HERNANDEZ FRANCISCO JAVIER');
     expect(parsed.superficie).toBe('3-90-52.291');
     expect(parsed.ejido).toBe('SAN JOSE EL ALTO');
-    expect(parsed.municipio).toBe('QUERETARO');
-    expect(parsed.estado).toBe('QUERETARO');
+    expect(parsed.municipio).toBe('QUERÉTARO');
+    expect(parsed.estado).toBe('QUERÉTARO');
     expect(parsed.missing.filter((item) => item === 'zona' || item === 'polígono')).toEqual([]);
   });
 

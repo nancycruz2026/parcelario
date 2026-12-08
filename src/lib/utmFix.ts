@@ -45,10 +45,15 @@ export function interpretations(token: string): number[] {
   return out.filter((value) => Number.isFinite(value));
 }
 
-export function readCell(token: string, kind: 'east' | 'north'): number | undefined {
+export function readCell(token: string, kind: 'east' | 'north', loose = false): number | undefined {
   const ok = kind === 'east' ? inX : inY;
-  const accepted = interpretations(token).filter(ok);
-  return accepted.find((value) => decimalPlaces(value) === 3) ?? accepted[0];
+  const values = interpretations(token);
+  const accepted = values.filter(ok);
+  const wider = loose
+    ? values.filter((value) => (kind === 'east' ? value >= 100_000 && value <= 900_000 : value >= 1_000_000 && value <= 3_000_000))
+    : [];
+  const pool = accepted.length ? accepted : wider;
+  return pool.find((value) => decimalPlaces(value) === 3) ?? pool[0];
 }
 
 function oneDigitVariants(value: number): number[] {

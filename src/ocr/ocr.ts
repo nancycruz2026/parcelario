@@ -1,5 +1,6 @@
 import { createWorker, PSM, type Worker as TesseractWorker } from 'tesseract.js';
 import { publicUrl } from '../lib/publicUrl';
+import type { BoxWord } from '../lib/coordRows';
 import { readConstructionTable } from './table';
 
 let workerPromise: Promise<TesseractWorker> | null = null;
@@ -70,7 +71,7 @@ export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (val
     const block = await worker.recognize(prepared);
     progressListener(0.35);
     const prose = block.data.text || '';
-    const tableText = await readConstructionTable(prepared, recognizeDigits);
+    const tableText = await readConstructionTable(prepared, recognizeColumn);
     if (tableText) {
       progressListener(1);
       return `${prose}\n${tableText}`;
@@ -95,15 +96,24 @@ export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (val
   }
 }
 
-async function recognizeDigits(canvas: HTMLCanvasElement): Promise<string> {
+async function recognizeColumn(canvas: HTMLCanvasElement, whitelist = true): Promise<BoxWord[]> {
   const worker = await getWorker();
   await worker.setParameters({
-    tessedit_pageseg_mode: PSM.SINGLE_LINE,
-    tessedit_char_whitelist: '0123456789.,',
+    tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+    tessedit_char_whitelist: whitelist ? '0123456789.,' : '',
   });
   try {
     const result = await worker.recognize(canvas);
-    return result.data.text || '';
+    const words = result.data.words ?? [];
+    return words
+      .filter((word) => /\d/.test(word.text))
+      .map((word) => ({
+        text: word.text,
+        x0: word.bbox.x0,
+        y0: word.bbox.y0,
+        x1: word.bbox.x1,
+        y1: word.bbox.y1,
+      }));
   } finally {
     await worker.setParameters({ tessedit_char_whitelist: '' });
   }
@@ -257,7 +267,7 @@ export function prepareOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   return out;
 }
 
-export async function fileToCanvas(file: Blob, maxSide = 2200): Promise<HTMLCanvasElement> {
+export async function fileToCanvas(file: Blob, maxSide = 3400): Promise<HTMLCanvasElement> {
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);
