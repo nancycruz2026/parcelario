@@ -48,7 +48,11 @@ export function interpretations(token: string): number[] {
 export function readCell(token: string, kind: 'east' | 'north', loose = false): number | undefined {
   const ok = kind === 'east' ? inX : inY;
   const values = interpretations(token);
-  const accepted = values.filter(ok);
+  let accepted = values.filter(ok);
+  // A blurry scan often loses the leading 2 of 2,287,xxx. Only when nothing else fits.
+  if (!accepted.length && kind === 'north' && token.replace(/\D/g, '').length <= 9) {
+    accepted = values.filter((value) => value >= Y_MIN - 2_000_000 && value <= Y_MAX - 2_000_000).map((value) => value + 2_000_000);
+  }
   const wider = loose
     ? values.filter((value) => (kind === 'east' ? value >= 100_000 && value <= 900_000 : value >= 1_000_000 && value <= 3_000_000))
     : [];

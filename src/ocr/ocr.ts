@@ -71,7 +71,7 @@ export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (val
     const block = await worker.recognize(prepared);
     progressListener(0.35);
     const prose = block.data.text || '';
-    const tableText = await readConstructionTable(prepared, recognizeColumn);
+    const tableText = await readConstructionTable(prepared, recognizeColumn, plainVersion(prepared));
     if (tableText) {
       progressListener(1);
       return `${prose}\n${tableText}`;
@@ -229,6 +229,13 @@ function deskewDegrees(gray: Uint8ClampedArray, width: number, height: number, t
   return Math.abs(best) < 0.4 ? 0 : best;
 }
 
+/** The same page as prepareOcrCanvas gives it, straightened but before the contrast stretch. */
+const unstretched = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+
+export function plainVersion(prepared: HTMLCanvasElement): HTMLCanvasElement {
+  return unstretched.get(prepared) ?? prepared;
+}
+
 /** Grayscale, about 2× on a phone photo, mild contrast. A hard threshold wipes the gray type on these scans. */
 export function prepareOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   const { canvas, gray, width, height } = grayscaleOf(source);
@@ -249,6 +256,12 @@ export function prepareOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   ctx.rotate((-useAngle * Math.PI) / 180);
   ctx.drawImage(canvas, -width / 2, -height / 2);
   ctx.restore();
+  // A stretch that is gentle on a dark page turns a blurry bold scan into thick black blobs; keep a copy for digit reading.
+  const plain = document.createElement('canvas');
+  plain.width = width;
+  plain.height = height;
+  plain.getContext('2d')?.drawImage(out, 0, 0);
+  unstretched.set(out, plain);
   const image = ctx.getImageData(0, 0, width, height);
   const data = image.data;
   const samples: number[] = [];

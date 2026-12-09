@@ -170,6 +170,68 @@ export function mergeColumnReads(native: BoxWord[], enlarged: BoxWord[], kind: '
   });
 }
 
+/**
+ * Several reads of one column at different scales. Each row is matched by height and every digit is
+ * decided by the reads that agree; a blurry scan rarely garbles the same digit in all of them.
+ * Reads come in priority order, best first.
+ */
+export function voteColumnReads(reads: BoxWord[][], kind: 'east' | 'north'): ColumnRow[] {
+  const intDigits = kind === 'east' ? 6 : 7;
+  type Member = { row: ColumnRow; rank: number };
+  const groups: Array<{ y: number; h: number; members: Member[] }> = [];
+  reads.forEach((words, rank) => {
+    const used = new Set<number>();
+    for (const row of columnValues(words, kind)) {
+      if (!inRange(row.value, kind)) continue;
+      let best = -1;
+      let bestDistance = Infinity;
+      groups.forEach((group, index) => {
+        if (used.has(index) || group.members.some((member) => member.rank === rank)) return;
+        const distance = Math.abs(group.y - row.y);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = index;
+        }
+      });
+      if (best >= 0 && bestDistance <= Math.max(groups[best].h, row.h, 28)) {
+        used.add(best);
+        groups[best].members.push({ row, rank });
+      } else {
+        groups.push({ y: row.y, h: row.h, members: [{ row, rank }] });
+        used.add(groups.length - 1);
+      }
+    }
+  });
+  const result: ColumnRow[] = [];
+  for (const group of groups.sort((a, b) => a.y - b.y)) {
+    const first = [...group.members].sort((a, b) => a.rank - b.rank)[0];
+    const full = group.members.filter((member) => member.row.decimals >= 4);
+    const voters = full.filter((member) => member.row.value.toFixed(3).split('.')[0].length === intDigits);
+    let value = first.row.value;
+    if (voters.length >= 2) {
+      const strings = voters.map((member) => member.row.value.toFixed(3).replace('.', ''));
+      let digits = '';
+      for (let i = 0; i < strings[0].length; i += 1) {
+        const score = new Map<string, number>();
+        voters.forEach((member, index) => {
+          const digit = strings[index][i];
+          score.set(digit, (score.get(digit) ?? 0) + 1 - member.rank * 0.01);
+        });
+        digits += [...score.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      }
+      value = Number(`${digits.slice(0, intDigits)}.${digits.slice(intDigits)}`);
+    } else if (voters.length === 1) {
+      value = voters[0].row.value;
+    }
+    result.push({ y: first.row.y, h: Math.max(...group.members.map((member) => member.row.h)), value, decimals: Math.max(...group.members.map((member) => member.row.decimals)) });
+  }
+  return result;
+}
+
+export function pairVotedReads(eastReads: BoxWord[][], northReads: BoxWord[][]): UtmPair[] {
+  return pairRows(voteColumnReads(eastReads, 'east'), voteColumnReads(northReads, 'north'));
+}
+
 function pairRows(eastRows: ColumnRow[], northRows: ColumnRow[]): UtmPair[] {
   const used = new Set<number>();
   const pairs: Array<UtmPair & { yPos: number }> = [];

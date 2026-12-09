@@ -75,6 +75,8 @@ function clean(value: string | undefined, max: number): string | undefined {
     .replace(/^[^0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+/, '')
     .replace(/\s+/g, ' ')
     .replace(/[\s.,;:_—–-]+$/g, '')
+    // A stray conjunction left over from the line break ("JUAN PEREZ y").
+    .replace(/\s+(?:y|e)$/i, '')
     .replace(/([A-ZÁÉÍÓÚÜÑ]{4,}?)(JAVIER|JOSE|MARIA|GUADALUPE|HERNANDEZ|LOPEZ|GARCIA)\b/g, '$1 $2')
     .trim();
   if (text.length < 2 || text.length > max) return undefined;
@@ -489,17 +491,25 @@ function readSuperficie(text: string): string | undefined {
     /superficie\b\s*(?:de\s*)?[:.#-]?\s*([0-9][0-9.,\-]{3,24})/gi,
     /superficie\b\s*(?:de\s+)?[:.#-]?\s*(\d+\s*(?:ha|has|hectáreas?|hectareas?)\s+\d+\s*(?:a|as|áreas?|areas?)\s+\d+(?:[.,]\d+)?)/gi,
   ];
+  const spoken = readSpokenSuperficie(text);
+  // The spoken amount ("ochenta y tres punto doscientos ochenta") survives a blurry scan better than digits.
+  const settle = (numeric: string | undefined): string | undefined => {
+    if (!numeric || !spoken || spoken === numeric) return numeric ?? spoken;
+    const head = (value: string) => value.split('-').slice(0, 2).join('-');
+    const whole = (value: string) => value.split('-')[2]?.split('.')[0];
+    return head(spoken) === head(numeric) && whole(spoken) === whole(numeric) ? spoken : numeric;
+  };
   for (const pattern of patterns) {
     let chosen: string | undefined;
     for (const match of text.matchAll(pattern)) {
       const canonical = canonicalizeSuperficie(match[1] ?? '');
       if (!canonical) continue;
       chosen = canonical;
-      if (pattern.source.startsWith('con')) return chosen;
+      if (pattern.source.startsWith('con')) return settle(chosen);
     }
-    if (chosen) return chosen;
+    if (chosen) return settle(chosen);
   }
-  return readSpokenSuperficie(text);
+  return spoken;
 }
 
 export function mergeParsed(parts: ParsedDocument[]): ParsedDocument {
