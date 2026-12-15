@@ -179,8 +179,16 @@ function findParcela(text: string): { numero?: string; zona?: string; poligono?:
     Math.max(...found.filter((item) => item.numero === numero).map((item) => item.score));
   const allNumbers = [...new Set(found.map((item) => item.numero))];
   // "RESPECTO DE LA PARCELA N° 235" outranks a number that merely repeats in the boundaries and the plan.
+  // A header one digit away ("SJAP 235" against a line read as 236) stays in the vote; the tie-break below picks it.
   const top = Math.max(...allNumbers.map(scoreOf));
-  const numbers = top >= 5 ? allNumbers.filter((numero) => scoreOf(numero) === top) : allNumbers;
+  const numbers =
+    top >= 5
+      ? allNumbers.filter((numero) => {
+          if (scoreOf(numero) === top) return true;
+          const inTitle = new RegExp(`sja\\s*p?\\s*${numero}\\b`, 'i').test(text);
+          return inTitle && allNumbers.some((other) => scoreOf(other) === top && oneDigitApart(numero, other));
+        })
+      : allNumbers;
   let chosen = numbers[0];
   let bestCount = -1;
   for (const numero of numbers) {
