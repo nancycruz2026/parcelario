@@ -29,6 +29,14 @@ describe('número de parcela', () => {
   });
 });
 
+describe('municipio', () => {
+  it('lee "EL MARQUES" con su acento y no la inscripción del registro', () => {
+    const parsed = parseCertificateText('MUNICIPIO DE EL MARQUES\nESTADO DE QUERETARO\nMUNICIPIO : INSCRIPCIÓN\nMARQUES AREA TERRENO');
+    expect(parsed.municipio).toBe('EL MARQUÉS');
+    expect(parsed.estado).toBe('QUERÉTARO');
+  });
+});
+
 describe('titular', () => {
   it('lee "A FAVORDE" aunque el OCR pegue las palabras', () => {
     const parsed = parseCertificateText('EXPIDE EL PRESENTE CERTIFICADO A FAVORDE SANCHEZ HERNANDEZ FRANCISCO JAVIER\nCON UNA SUPERFICIE');

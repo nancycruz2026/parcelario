@@ -70,7 +70,7 @@ function rowToVertex(cells: string[], index: number): ParsedVertex | null {
   }
   const pair = mexicoPair(nums.length ? nums : coordTokens(cells.join(' ')));
   if (pair) {
-    const indexLabel = nums.find((n) => n >= 1 && n <= 400 && Number.isInteger(n) && n < 100_000);
+    const indexLabel = nums.find((n) => Number.isInteger(n) && n >= 1 && n <= 99_999 && !isEast(n) && !isNorth(n));
     const label = texts.join(' ').replace(/^v[eé]rtice\.?\s*/i, '').trim() || (indexLabel != null ? String(indexLabel) : String(index));
     return { label, x: formatCoord(pair.x), y: formatCoord(pair.y) };
   }
@@ -98,7 +98,9 @@ function remember(out: ParsedVertex[], vertex: ParsedVertex | null) {
   const previous = out[out.length - 1];
   if (previous && previous.x === vertex.x && previous.y === vertex.y) return;
   if (out.some((item) => item.x === vertex.x && item.y === vertex.y)) return;
-  out.push({ ...vertex, label: String(out.length + 1) });
+  const station = Number(vertex.label);
+  const keepStation = Number.isInteger(station) && station >= 1000 && station <= 99_999 && vertex.label.trim() === String(station);
+  out.push({ ...vertex, label: keepStation ? vertex.label.trim() : String(out.length + 1) });
 }
 
 function isEast(n: number): boolean {

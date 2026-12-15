@@ -54,6 +54,14 @@ describe('tabla de vértices', () => {
   });
 });
 
+describe('estación del cuadro', () => {
+  it('conserva el número de estación y no lo renumera', () => {
+    const parsed = parseVertexTable('TABLA\n3031 384016.755 2287434.054\n3039 384056.258 2287373.112\n3040 384013.873 2287359.153\nFIN TABLA');
+    expect(parsed.map((vertex) => vertex.label)).toEqual(['3031', '3039', '3040']);
+    expect(parsed.map((vertex) => Number(vertex.x))).toEqual([384016.755, 384056.258, 384013.873]);
+  });
+});
+
 describe('avisos del polígono', () => {
   it('avisa cuando un vértice cae a más de 10 km', () => {
     const d = emptyDraft();

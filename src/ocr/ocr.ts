@@ -84,6 +84,13 @@ export async function recognizeCanvas(
     const block = await worker.recognize(prepared);
     progressListener(0.35);
     const prose = block.data.text || '';
+    const headerWords: BoxWord[] = (block.data.words ?? []).map((word) => ({
+      text: word.text,
+      x0: word.bbox.x0,
+      y0: word.bbox.y0,
+      x1: word.bbox.x1,
+      y1: word.bbox.y1,
+    }));
     let sparseText = '';
     // Only needed when the table has no usable ruling: a sparse read of the page finds its numbers.
     const loadPageWords = async (): Promise<BoxWord[]> => {
@@ -103,7 +110,7 @@ export async function recognizeCanvas(
       }));
     };
     const detail = options.detail ? { render: options.detail, angle: straightenedBy.get(prepared) ?? 0 } : undefined;
-    const tableText = await readConstructionTable(prepared, recognizeColumn, looksLikeTable(prose) ? loadPageWords : [], detail);
+    const tableText = await readConstructionTable(prepared, recognizeColumn, looksLikeTable(prose) ? loadPageWords : [], detail, headerWords);
     if (tableText) {
       progressListener(1);
       return `${prose}\n${sparseText}\n${tableText}`;

@@ -364,12 +364,18 @@ function readMunicipio(text: string): string | undefined {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? '';
     if (!/municipio\s*(?:de\b|:)/i.test(line)) continue;
-    const same = line.match(/municipio\s*(?:de|:)?\s*[^A-Za-zÁÉÍÓÚÜÑ\n]{0,12}([A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,})/i);
-    if (same?.[1] && readablePlace(same[1]) && !/^(?:estado|ejido|superficie|parcela)$/i.test(same[1])) return accentPlace(same[1]);
-    const previous = placeToken(neighborLine(lines, i, -1) ?? '');
-    if (previous) return previous;
-    const next = placeToken(neighborLine(lines, i, 1) ?? '');
-    if (next) return next;
+    const same = line.match(
+      /municipio\s*(?:de\b|:)?\s*[^A-Za-zÁÉÍÓÚÜÑ\n]{0,16}((?:el|la|los|las)\s+)([A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,})|municipio\s*(?:de\b|:)?\s*[^A-Za-zÁÉÍÓÚÜÑ\n]{0,16}([A-ZÁÉÍÓÚÜÑ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3,})/i,
+    );
+    const name = same?.[2] ?? same?.[3];
+    if (name && readablePlace(name) && !/^(?:estado|ejido|superficie|parcela)$/i.test(name)) {
+      const place = placeWords([(same?.[1] ?? '').trim(), name].filter(Boolean).join(' '));
+      if (place) return accentPlace(place);
+    }
+    const previous = placeWords(placeToken(neighborLine(lines, i, -1) ?? ''));
+    if (previous) return accentPlace(previous);
+    const next = placeWords(placeToken(neighborLine(lines, i, 1) ?? ''));
+    if (next) return accentPlace(next);
   }
   const colon = text.match(/\b(col[oó]n)\b/i);
   if (colon?.[1]) return accentPlace(colon[1].toUpperCase());
@@ -393,11 +399,26 @@ function readEstado(text: string): string | undefined {
   return accentPlace(place.split(/\s+/)[0] ?? place);
 }
 
-function accentPlace(value: string): string {
-  const plain = value.normalize('NFD').replace(/\p{M}/gu, '');
+function accentWord(word: string): string {
+  const plain = word.normalize('NFD').replace(/\p{M}/gu, '');
   const upper = plain === plain.toUpperCase();
   if (/^queretaro$/i.test(plain)) return upper ? 'QUERÉTARO' : 'Querétaro';
   if (/^colon$/i.test(plain)) return upper ? 'COLÓN' : 'Colón';
+  if (/^marques$/i.test(plain)) return upper ? 'MARQUÉS' : 'Marqués';
+  return word;
+}
+
+function accentPlace(value: string): string {
+  return value.split(/\s+/).map(accentWord).join(' ');
+}
+
+const NOT_A_PLACE = /^(?:inscripcion|inmobiliario|anotacion|gobierno|preferencia|humanos|desarrollo|asentamientos|consecuencia|certificado|titulo|folio|registro|nacional|delegado|area|terreno)$/i;
+
+function placeWords(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const head = value.split(/\s+/)[0] ?? '';
+  const plain = head.normalize('NFD').replace(/\p{M}/gu, '');
+  if (NOT_A_PLACE.test(plain)) return undefined;
   return value;
 }
 
