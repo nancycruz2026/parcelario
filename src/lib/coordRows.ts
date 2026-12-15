@@ -30,7 +30,7 @@ export function clusterRows(words: BoxWord[]): BoxWord[][] {
   return rows.map((row) => row.sort((a, b) => a.x0 - b.x0));
 }
 
-function cleanToken(text: string): string {
+export function cleanToken(text: string): string {
   return text.replace(/[\]}|Il]/g, (char) => (char === 'I' || char === 'l' || char === '|' || char === ']' || char === '}' ? '1' : char)).replace(/[Oo]/g, '0');
 }
 
@@ -68,7 +68,7 @@ function withSharedPrefix(row: BoxWord[], siblings: number[]): number | undefine
   return readCell(`${prefixes[0]}${tail.replace(/\D/g, '')}`, 'north');
 }
 
-export type ColumnRow = { y: number; h: number; value: number; decimals: number; alt?: number };
+export type ColumnRow = { y: number; h: number; value: number; decimals: number; alt?: number; alts?: number[] };
 
 function medianOf(values: number[]): number {
   if (!values.length) return 0;
@@ -170,71 +170,12 @@ export function mergeColumnReads(native: BoxWord[], enlarged: BoxWord[], kind: '
   });
 }
 
-/**
- * Several reads of one column at different scales. Each row is matched by height and every digit is
- * decided by the reads that agree; a blurry scan rarely garbles the same digit in all of them.
- * Reads come in priority order, best first.
- */
-export function voteColumnReads(reads: BoxWord[][], kind: 'east' | 'north'): ColumnRow[] {
-  const intDigits = kind === 'east' ? 6 : 7;
-  type Member = { row: ColumnRow; rank: number };
-  const groups: Array<{ y: number; h: number; members: Member[] }> = [];
-  reads.forEach((words, rank) => {
-    const used = new Set<number>();
-    for (const row of columnValues(words, kind)) {
-      if (!inRange(row.value, kind)) continue;
-      let best = -1;
-      let bestDistance = Infinity;
-      groups.forEach((group, index) => {
-        if (used.has(index) || group.members.some((member) => member.rank === rank)) return;
-        const distance = Math.abs(group.y - row.y);
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          best = index;
-        }
-      });
-      if (best >= 0 && bestDistance <= Math.max(groups[best].h, row.h, 28)) {
-        used.add(best);
-        groups[best].members.push({ row, rank });
-      } else {
-        groups.push({ y: row.y, h: row.h, members: [{ row, rank }] });
-        used.add(groups.length - 1);
-      }
-    }
-  });
-  const result: ColumnRow[] = [];
-  for (const group of groups.sort((a, b) => a.y - b.y)) {
-    const first = [...group.members].sort((a, b) => a.rank - b.rank)[0];
-    const full = group.members.filter((member) => member.row.decimals >= 4);
-    const voters = full.filter((member) => member.row.value.toFixed(3).split('.')[0].length === intDigits);
-    let value = first.row.value;
-    if (voters.length >= 2) {
-      const strings = voters.map((member) => member.row.value.toFixed(3).replace('.', ''));
-      let digits = '';
-      for (let i = 0; i < strings[0].length; i += 1) {
-        const score = new Map<string, number>();
-        voters.forEach((member, index) => {
-          const digit = strings[index][i];
-          score.set(digit, (score.get(digit) ?? 0) + 1 - member.rank * 0.01);
-        });
-        digits += [...score.entries()].sort((a, b) => b[1] - a[1])[0][0];
-      }
-      value = Number(`${digits.slice(0, intDigits)}.${digits.slice(intDigits)}`);
-    } else if (voters.length === 1) {
-      value = voters[0].row.value;
-    }
-    result.push({ y: first.row.y, h: Math.max(...group.members.map((member) => member.row.h)), value, decimals: Math.max(...group.members.map((member) => member.row.decimals)) });
-  }
-  return result;
-}
+/** A vertex with its vertical position, and the other readings of each coordinate that the scales disagreed on. */
+export type PlacedPair = UtmPair & { yPos: number; altX?: number[]; altY?: number[] };
 
-export function pairVotedReads(eastReads: BoxWord[][], northReads: BoxWord[][]): UtmPair[] {
-  return pairRows(voteColumnReads(eastReads, 'east'), voteColumnReads(northReads, 'north'));
-}
-
-function pairRows(eastRows: ColumnRow[], northRows: ColumnRow[]): UtmPair[] {
+export function placeRows(eastRows: ColumnRow[], northRows: ColumnRow[]): PlacedPair[] {
   const used = new Set<number>();
-  const pairs: Array<UtmPair & { yPos: number }> = [];
+  const pairs: PlacedPair[] = [];
   for (const east of eastRows) {
     let best = -1;
     let bestDistance = Infinity;
@@ -249,12 +190,26 @@ function pairRows(eastRows: ColumnRow[], northRows: ColumnRow[]): UtmPair[] {
     const limit = Math.max(east.h, best >= 0 ? northRows[best].h : 0, 30);
     if (best >= 0 && bestDistance <= limit) {
       used.add(best);
-      pairs.push({ x: east.value, y: northRows[best].value, yPos: east.y });
+      pairs.push({ x: east.value, y: northRows[best].value, yPos: east.y, altX: east.alts, altY: northRows[best].alts });
     }
   }
-  const ordered = pairs.sort((a, b) => a.yPos - b.yPos).map(({ x, y }) => ({ x, y }));
+  const ordered = pairs.sort((a, b) => a.yPos - b.yPos);
   const corrected = correctQueretaro(ordered);
   return corrected.length >= 3 ? corrected : ordered.filter((point) => point.x >= 300_000 && point.y >= 2_200_000);
+}
+
+function pairRows(eastRows: ColumnRow[], northRows: ColumnRow[]): UtmPair[] {
+  return placeRows(eastRows, northRows).map(({ x, y }) => ({ x, y }));
+}
+
+/** Same pairing as pairColumnReads, keeping each pair's vertical position so other columns can line up with it. */
+export function placeColumnReads(
+  eastNative: BoxWord[],
+  eastEnlarged: BoxWord[],
+  northNative: BoxWord[],
+  northEnlarged: BoxWord[],
+): PlacedPair[] {
+  return placeRows(mergeColumnReads(eastNative, eastEnlarged, 'east'), mergeColumnReads(northNative, northEnlarged, 'north'));
 }
 
 /** Pair two scales of the same two columns. Each scale's words share one y origin. */

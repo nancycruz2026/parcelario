@@ -1,6 +1,7 @@
 import { createWorker, PSM, type Worker as TesseractWorker } from 'tesseract.js';
 import { publicUrl } from '../lib/publicUrl';
 import type { BoxWord } from '../lib/coordRows';
+import type { DetailSource } from './detail';
 import { readConstructionTable } from './table';
 
 let workerPromise: Promise<TesseractWorker> | null = null;
@@ -58,7 +59,19 @@ function looksLikeTable(text: string): boolean {
   return (text.match(/\d{5,}/g) ?? []).length >= 4;
 }
 
-export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (value: number) => void): Promise<string> {
+/** Degrees the page was straightened by, so a crop of the original can be straightened the same way. */
+const straightenedBy = new WeakMap<HTMLCanvasElement, number>();
+
+export type RecognizeOptions = {
+  /** Draws a part of the original page at full resolution; small tables are read from it. */
+  detail?: DetailSource;
+};
+
+export async function recognizeCanvas(
+  canvas: HTMLCanvasElement,
+  progress?: (value: number) => void,
+  options: RecognizeOptions = {},
+): Promise<string> {
   progressListener = progress ?? (() => {});
   try {
     const worker = await getWorker();
@@ -71,10 +84,29 @@ export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (val
     const block = await worker.recognize(prepared);
     progressListener(0.35);
     const prose = block.data.text || '';
-    const tableText = await readConstructionTable(prepared, recognizeColumn, plainVersion(prepared));
+    let sparseText = '';
+    // Only needed when the table has no usable ruling: a sparse read of the page finds its numbers.
+    const loadPageWords = async (): Promise<BoxWord[]> => {
+      await worker.setParameters({
+        tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+        tessedit_char_whitelist: '',
+        preserve_interword_spaces: '1',
+      });
+      const sparse = await worker.recognize(prepared);
+      sparseText = sparse.data.text || '';
+      return (sparse.data.words ?? []).map((word) => ({
+        text: word.text,
+        x0: word.bbox.x0,
+        y0: word.bbox.y0,
+        x1: word.bbox.x1,
+        y1: word.bbox.y1,
+      }));
+    };
+    const detail = options.detail ? { render: options.detail, angle: straightenedBy.get(prepared) ?? 0 } : undefined;
+    const tableText = await readConstructionTable(prepared, recognizeColumn, looksLikeTable(prose) ? loadPageWords : [], detail);
     if (tableText) {
       progressListener(1);
-      return `${prose}\n${tableText}`;
+      return `${prose}\n${sparseText}\n${tableText}`;
     }
     const binary = binarizeCanvas(prepared);
     const table = looksLikeTable(prose);
@@ -90,7 +122,7 @@ export async function recognizeCanvas(canvas: HTMLCanvasElement, progress?: (val
       third = (await worker.recognize(binary)).data.text || '';
     }
     progressListener(1);
-    return [prose, second.data.text || '', third].filter((part) => part.trim()).join('\n');
+    return [prose, sparseText, second.data.text || '', third].filter((part) => part.trim()).join('\n');
   } finally {
     progressListener = () => {};
   }
@@ -229,13 +261,6 @@ function deskewDegrees(gray: Uint8ClampedArray, width: number, height: number, t
   return Math.abs(best) < 0.4 ? 0 : best;
 }
 
-/** The same page as prepareOcrCanvas gives it, straightened but before the contrast stretch. */
-const unstretched = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
-
-export function plainVersion(prepared: HTMLCanvasElement): HTMLCanvasElement {
-  return unstretched.get(prepared) ?? prepared;
-}
-
 /** Grayscale, about 2× on a phone photo, mild contrast. A hard threshold wipes the gray type on these scans. */
 export function prepareOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   const { canvas, gray, width, height } = grayscaleOf(source);
@@ -247,6 +272,7 @@ export function prepareOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   const out = document.createElement('canvas');
   out.width = width;
   out.height = height;
+  straightenedBy.set(out, useAngle);
   const ctx = out.getContext('2d', { willReadFrequently: true });
   if (!ctx) return canvas;
   ctx.fillStyle = '#ffffff';
@@ -256,12 +282,6 @@ export function prepareOcrCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
   ctx.rotate((-useAngle * Math.PI) / 180);
   ctx.drawImage(canvas, -width / 2, -height / 2);
   ctx.restore();
-  // A stretch that is gentle on a dark page turns a blurry bold scan into thick black blobs; keep a copy for digit reading.
-  const plain = document.createElement('canvas');
-  plain.width = width;
-  plain.height = height;
-  plain.getContext('2d')?.drawImage(out, 0, 0);
-  unstretched.set(out, plain);
   const image = ctx.getImageData(0, 0, width, height);
   const data = image.data;
   const samples: number[] = [];

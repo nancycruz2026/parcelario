@@ -48,11 +48,7 @@ export function interpretations(token: string): number[] {
 export function readCell(token: string, kind: 'east' | 'north', loose = false): number | undefined {
   const ok = kind === 'east' ? inX : inY;
   const values = interpretations(token);
-  let accepted = values.filter(ok);
-  // A blurry scan often loses the leading 2 of 2,287,xxx. Only when nothing else fits.
-  if (!accepted.length && kind === 'north' && token.replace(/\D/g, '').length <= 9) {
-    accepted = values.filter((value) => value >= Y_MIN - 2_000_000 && value <= Y_MAX - 2_000_000).map((value) => value + 2_000_000);
-  }
+  const accepted = values.filter(ok);
   const wider = loose
     ? values.filter((value) => (kind === 'east' ? value >= 100_000 && value <= 900_000 : value >= 1_000_000 && value <= 3_000_000))
     : [];
@@ -60,7 +56,7 @@ export function readCell(token: string, kind: 'east' | 'north', loose = false): 
   return pool.find((value) => decimalPlaces(value) === 3) ?? pool[0];
 }
 
-function oneDigitVariants(value: number): number[] {
+export function oneDigitVariants(value: number): number[] {
   const negative = value < 0;
   const milli = Math.round(Math.abs(value) * 1000);
   const text = String(milli);
@@ -109,7 +105,7 @@ function fixOne(value: number, center: number, ok: (value: number) => boolean, d
   return ok(best) ? best : value;
 }
 
-export function correctQueretaro(points: UtmPair[]): UtmPair[] {
+export function correctQueretaro<T extends UtmPair>(points: T[]): T[] {
   if (points.length < 3) {
     return points.filter((point) => inX(point.x) && inY(point.y));
   }
@@ -118,6 +114,7 @@ export function correctQueretaro(points: UtmPair[]): UtmPair[] {
   const centerX = xs.length ? median(xs) : median(points.map((point) => point.x));
   const centerY = ys.length ? median(ys) : median(points.map((point) => point.y));
   const fixed = points.map((point) => ({
+    ...point,
     x: fixOne(point.x, centerX, inX, 6),
     y: fixOne(point.y, centerY, inY, 7),
   }));

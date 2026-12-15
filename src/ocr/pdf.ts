@@ -1,5 +1,6 @@
 import type { PDFPageProxy } from 'pdfjs-dist';
 import { fittedSize, pixelScale } from '../lib/pagePixels';
+import { detailFromImage, type DetailSource } from './detail';
 import { publicUrl } from '../lib/publicUrl';
 import type { PageReport } from '../types';
 import { layoutTextItems, type TextPiece } from './layout';
@@ -72,7 +73,9 @@ type ObjectBag = {
 };
 
 /** A CamScanner page is one JPEG the size of the photo. Re-rendering that page at 2× blows the canvas limit. */
-async function singleImageCanvas(page: PDFPageProxy): Promise<HTMLCanvasElement | null> {
+type RenderedPage = { canvas: HTMLCanvasElement; detail: DetailSource };
+
+async function singleImageCanvas(page: PDFPageProxy): Promise<RenderedPage | null> {
   const ops = await page.getOperatorList();
   const names: string[] = [];
   let inline = 0;
@@ -102,7 +105,9 @@ async function singleImageCanvas(page: PDFPageProxy): Promise<HTMLCanvasElement 
     });
   });
   if (!record?.width || !record.height) return null;
-  if (record.bitmap) return drawFitted(record.bitmap, record.width, record.height);
+  if (record.bitmap) {
+    return { canvas: drawFitted(record.bitmap, record.width, record.height), detail: detailFromImage(record.bitmap, record.width, record.height) };
+  }
   if (record.data && record.width * record.height <= MAX_PIXELS && record.data.length >= record.width * record.height * 4) {
     const full = document.createElement('canvas');
     full.width = record.width;
@@ -112,14 +117,14 @@ async function singleImageCanvas(page: PDFPageProxy): Promise<HTMLCanvasElement 
     const pixels = new Uint8ClampedArray(record.width * record.height * 4);
     pixels.set(record.data.subarray(0, pixels.length));
     ctx.putImageData(new ImageData(pixels, record.width, record.height), 0, 0);
-    return drawFitted(full, record.width, record.height);
+    return { canvas: drawFitted(full, record.width, record.height), detail: detailFromImage(full, record.width, record.height) };
   }
   return null;
 }
 
-async function renderPage(page: PDFPageProxy): Promise<HTMLCanvasElement> {
+async function renderPage(page: PDFPageProxy): Promise<RenderedPage> {
   const extracted = await singleImageCanvas(page).catch(() => null);
-  if (extracted && extracted.width > 1 && extracted.height > 1) return extracted;
+  if (extracted && extracted.canvas.width > 1 && extracted.canvas.height > 1) return extracted;
   const unit = page.getViewport({ scale: 1 });
   const viewport = page.getViewport({ scale: pixelScale(unit.width, unit.height) });
   const canvas = document.createElement('canvas');
@@ -130,7 +135,28 @@ async function renderPage(page: PDFPageProxy): Promise<HTMLCanvasElement> {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({ canvasContext: ctx, viewport }).promise;
-  return canvas;
+  // A part of the page drawn again, larger, for a table whose digits are too small at the size used to read the page.
+  const detail: DetailSource = async (rect, outWidth) => {
+    const widthUnits = (rect.x1 - rect.x0) * unit.width;
+    const heightUnits = (rect.y1 - rect.y0) * unit.height;
+    if (widthUnits < 2 || heightUnits < 2) return null;
+    const scale = Math.min(outWidth / widthUnits, 4200 / widthUnits, 4200 / heightUnits);
+    const zoomed = page.getViewport({ scale });
+    const part = document.createElement('canvas');
+    part.width = Math.max(1, Math.ceil(widthUnits * scale));
+    part.height = Math.max(1, Math.ceil(heightUnits * scale));
+    const partCtx = part.getContext('2d', { willReadFrequently: true });
+    if (!partCtx) return null;
+    partCtx.fillStyle = '#ffffff';
+    partCtx.fillRect(0, 0, part.width, part.height);
+    await page.render({
+      canvasContext: partCtx,
+      viewport: zoomed,
+      transform: [1, 0, 0, 1, -rect.x0 * zoomed.width, -rect.y0 * zoomed.height],
+    }).promise;
+    return part;
+  };
+  return { canvas, detail };
 }
 
 function pageHasText(text: string): boolean {
@@ -185,11 +211,15 @@ export async function readPdf(file: Blob, onProgress?: (update: PdfProgress) => 
         report(`Leyendo página ${pageNumber} de ${total}… texto del PDF`);
         continue;
       }
-      const canvas = await renderPage(page);
+      const { canvas, detail } = await renderPage(page);
       const { recognizeCanvas } = await import('./ocr');
-      const ocrText = await recognizeCanvas(canvas, (progress) => {
-        report(`Leyendo página ${pageNumber} de ${total}… ${Math.round(progress * 100)} %`);
-      });
+      const ocrText = await recognizeCanvas(
+        canvas,
+        (progress) => {
+          report(`Leyendo página ${pageNumber} de ${total}… ${Math.round(progress * 100)} %`);
+        },
+        { detail },
+      );
       const combined = [embedded.trim(), ocrText.trim()].filter(Boolean).join('\n');
       pages.push({ page: pageNumber, kind: 'ocr', chars: combined.replace(/\s/g, '').length });
       chunks.push(combined);

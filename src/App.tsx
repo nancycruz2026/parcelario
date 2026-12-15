@@ -10,6 +10,7 @@ import { deleteParcel, drainInbox, isPdfFile, listParcels, saveParcel } from './
 import { newId } from './lib/ids';
 import { buildKmz } from './lib/kml';
 import { friendlyError } from './lib/errors';
+import { detailFromFile } from './ocr/detail';
 import { fileToCanvas, recognizeCanvas } from './ocr/ocr';
 import { mergeParsed, parseCertificateText, parseSummary } from './lib/parseDocument';
 import { subscribeUpdate } from './lib/updates';
@@ -148,9 +149,13 @@ export function App() {
         const place = next.findIndex((item) => item.id === shot.id) + 1;
         setBusy(`Leyendo foto ${place} de ${next.length}…`);
         const canvas = await fileToCanvas(shot.file);
-        const text = await recognizeCanvas(canvas, (progress) => {
-          setBusy(`Leyendo foto ${place} de ${next.length}… ${Math.round(progress * 100)} %`);
-        });
+        const text = await recognizeCanvas(
+          canvas,
+          (progress) => {
+            setBusy(`Leyendo foto ${place} de ${next.length}… ${Math.round(progress * 100)} %`);
+          },
+          { detail: detailFromFile(shot.file) },
+        );
         shot.text = text;
         setShots([...next]);
       }

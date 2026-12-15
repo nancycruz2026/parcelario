@@ -75,8 +75,6 @@ function clean(value: string | undefined, max: number): string | undefined {
     .replace(/^[^0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+/, '')
     .replace(/\s+/g, ' ')
     .replace(/[\s.,;:_—–-]+$/g, '')
-    // A stray conjunction left over from the line break ("JUAN PEREZ y").
-    .replace(/\s+(?:y|e)$/i, '')
     .replace(/([A-ZÁÉÍÓÚÜÑ]{4,}?)(JAVIER|JOSE|MARIA|GUADALUPE|HERNANDEZ|LOPEZ|GARCIA)\b/g, '$1 $2')
     .trim();
   if (text.length < 2 || text.length > max) return undefined;
@@ -118,6 +116,11 @@ function extractZonePolygon(fragment: string): { zona?: string; poligono?: strin
     };
   }
   const compact = text.replace(/pol[ií]gono/gi, ' ').replace(/\bzona\b/gi, ' ');
+  // "Z 2 P 2/2" often comes out as "22 P 2/2": the Z read as a 2, the zone number right behind it.
+  const glued = compact.match(/(?:^|[\s,.;])([z27])\s*(\d{1,2})\s+(p\s*\d{1,3}\s*\/\s*\d{1,3})/i);
+  if (glued && !/[z27]\s*-/i.test(compact.slice(0, glued.index ?? 0))) {
+    return { zona: normalizeZona(`Z${glued[2]}`), poligono: normalizePoligono(glued[3].replace(/\s+/g, '')) };
+  }
   const code = compact.match(
     /([z27]\s*-\s*[0-9oOilI|]{1,3}|[z27][0-9oOilI|]{2,3})[\s.,\-–]*([p]?\s*[0-9oOilI|]{1,3}\s*\/\s*[0-9oOilI|]{1,3})/i,
   );
@@ -145,7 +148,8 @@ function oneDigitApart(left: string, right: string): boolean {
 }
 
 function findParcela(text: string): { numero?: string; zona?: string; poligono?: string } {
-  const re = /parcela\b\s*(?:n[^\s\d]{0,3})?\s*[:.#°*\-]*\s*(\d{1,6})([^\n]{0,48})/gi;
+  // A scanned underline or stamp often sits between "N°" and the number: "PARCELA N* __ 235".
+  const re = /parcela\b\s*(?:n[^\s\d]{0,3})?[\s:.#°*_\-]*(\d{1,6})([^\n]{0,48})/gi;
   const found: Array<{ numero: string; zona?: string; poligono?: string; score: number }> = [];
   for (const match of text.matchAll(re)) {
     const index = match.index ?? 0;
@@ -171,9 +175,12 @@ function findParcela(text: string): { numero?: string; zona?: string; poligono?:
   }
   if (!found.length) return {};
   const zoned = found.reduce((best, item) => (item.score > best.score ? item : best), found[0]);
-  const numbers = [...new Set(found.map((item) => item.numero))];
   const scoreOf = (numero: string) =>
     Math.max(...found.filter((item) => item.numero === numero).map((item) => item.score));
+  const allNumbers = [...new Set(found.map((item) => item.numero))];
+  // "RESPECTO DE LA PARCELA N° 235" outranks a number that merely repeats in the boundaries and the plan.
+  const top = Math.max(...allNumbers.map(scoreOf));
+  const numbers = top >= 5 ? allNumbers.filter((numero) => scoreOf(numero) === top) : allNumbers;
   let chosen = numbers[0];
   let bestCount = -1;
   for (const numero of numbers) {
@@ -248,7 +255,7 @@ export function parseCertificateText(raw: string): ParsedDocument {
 
   const titular = clean(
     firstMatch(text, [
-      /a\s+favor\s+de\s+[_*\-\s]*([A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑa-záéíóúüñ .'’-]{3,})/i,
+      /a\s+favor\s*de\s+[_*\-\s]*([A-ZÁÉÍÓÚÜÑ][A-ZÁÉÍÓÚÜÑa-záéíóúüñ .'’-]{3,})/i,
       /(?:^|\n)\s*(?:nombre\s+del\s+titular|titular|propietario|poseedor)\b\s*[:.#-]?\s*([^\n]+)/i,
       /(?:^|\n)\s*nombre\b\s*[:.-]\s*([^\n]+)/i,
     ]),
@@ -491,25 +498,17 @@ function readSuperficie(text: string): string | undefined {
     /superficie\b\s*(?:de\s*)?[:.#-]?\s*([0-9][0-9.,\-]{3,24})/gi,
     /superficie\b\s*(?:de\s+)?[:.#-]?\s*(\d+\s*(?:ha|has|hectáreas?|hectareas?)\s+\d+\s*(?:a|as|áreas?|areas?)\s+\d+(?:[.,]\d+)?)/gi,
   ];
-  const spoken = readSpokenSuperficie(text);
-  // The spoken amount ("ochenta y tres punto doscientos ochenta") survives a blurry scan better than digits.
-  const settle = (numeric: string | undefined): string | undefined => {
-    if (!numeric || !spoken || spoken === numeric) return numeric ?? spoken;
-    const head = (value: string) => value.split('-').slice(0, 2).join('-');
-    const whole = (value: string) => value.split('-')[2]?.split('.')[0];
-    return head(spoken) === head(numeric) && whole(spoken) === whole(numeric) ? spoken : numeric;
-  };
   for (const pattern of patterns) {
     let chosen: string | undefined;
     for (const match of text.matchAll(pattern)) {
       const canonical = canonicalizeSuperficie(match[1] ?? '');
       if (!canonical) continue;
       chosen = canonical;
-      if (pattern.source.startsWith('con')) return settle(chosen);
+      if (pattern.source.startsWith('con')) return chosen;
     }
-    if (chosen) return settle(chosen);
+    if (chosen) return chosen;
   }
-  return spoken;
+  return readSpokenSuperficie(text);
 }
 
 export function mergeParsed(parts: ParsedDocument[]): ParsedDocument {

@@ -83,6 +83,27 @@ export function assessDraft(draft: Draft): Assessment {
   const crossing = points.length >= 4 && edgesCross(points);
   if (crossing) warnings.push('Hay lados que se cruzan. Revisa el orden de los vértices.');
 
+  // Un vértice mal leído suele caer a kilómetros del resto y deforma todo el polígono.
+  if (points.length >= 3) {
+    const middle = (values: number[]): number => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+    const cx = middle(points.map((point) => point.x));
+    const cy = middle(points.map((point) => point.y));
+    const far = points.filter((point) => Math.hypot(point.x - cx, point.y - cy) > 10_000);
+    if (far.length) {
+      const names = far
+        .slice(0, 3)
+        .map((point) => point.label)
+        .join(', ');
+      warnings.push(
+        `${far.length === 1 ? 'El vértice' : 'Los vértices'} ${names} ${far.length === 1 ? 'queda' : 'quedan'} a más de 10 km de los demás. Casi seguro está mal leído: revisa sus coordenadas.`,
+      );
+    }
+  }
+
   const computedM2 = points.length >= 3 ? ringArea(points) : null;
   const computedHaText = computedM2 == null ? null : formatHaFromM2(computedM2);
   let diffM2: number | null = null;

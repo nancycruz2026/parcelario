@@ -7,14 +7,22 @@ function fold(value: string): string {
 
 /** Easting and northing used by Mexican UTM titles, including Querétaro (zone 14). */
 function mexicoPair(nums: number[]): { x: number; y: number } | null {
-  let x: number | null = null;
-  let y: number | null = null;
-  for (const n of nums) {
-    if (n >= 100_000 && n <= 900_000) x = n;
-    else if (n >= 1_400_000 && n <= 3_700_000) y = n;
-  }
-  if (x == null || y == null) return null;
-  return { x, y };
+  const easts = nums.filter((n) => n >= 100_000 && n <= 900_000);
+  const norths = nums.filter((n) => n >= 1_400_000 && n <= 3_700_000);
+  if (!easts.length || !norths.length) return null;
+  // Si hay varios candidatos, el que trae decimales es la coordenada: un rumbo
+  // leído sin símbolos (45°12'30" → 451230) o un folio no traen decimales.
+  const pick = (list: number[]): number => {
+    const withDecimals = list.filter((n) => !Number.isInteger(n));
+    const pool = withDecimals.length ? withDecimals : list;
+    return pool[pool.length - 1];
+  };
+  return { x: pick(easts), y: pick(norths) };
+}
+
+/** Un rumbo como N 45°12'30" E no es una coordenada, aunque al quitarle los símbolos queden 6 dígitos. */
+function looksLikeBearing(cell: string): boolean {
+  return /[°º˚]/.test(cell) || /\d\s*['′’]\s*\d{1,2}\s*(?:["″”]|'')/.test(cell);
 }
 
 function coordTokens(line: string): number[] {
@@ -56,7 +64,7 @@ function rowToVertex(cells: string[], index: number): ParsedVertex | null {
   const texts: string[] = [];
   for (const cell of cells) {
     const cleaned = cell.replace(/[()]/g, '');
-    const n = parseCoord(cleaned);
+    const n = looksLikeBearing(cleaned) ? null : parseCoord(cleaned);
     if (n != null && /\d/.test(cleaned)) nums.push(n);
     else texts.push(cell);
   }
