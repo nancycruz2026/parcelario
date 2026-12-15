@@ -1,5 +1,5 @@
 /** Cache for the HTML shell. Bump it when the navigation strategy changes. */
-export const SHELL_CACHE = 'app-shell-v7';
+export const SHELL_CACHE = 'app-shell-v8';
 
 export interface FetchLike {
   method: string;
